@@ -339,6 +339,11 @@ html, body {
     color: #a1a1aa;
 }
 
+.rtc-slot.is-ready .rtc-slot-meta {
+    color: #4ade80;
+    font-weight: 800;
+}
+
 .rtc-primary {
     border-color: #ef4444 !important;
     background: #dc2626 !important;
@@ -453,6 +458,18 @@ html, body {
     transform: translateY(2px);
     box-shadow: 0 0 0 #0a0a0c;
     background: #3f3f46;
+}
+
+.ctrl-mini-start {
+    border-color: var(--player-color, #ef4444);
+    background: var(--player-color, #dc2626);
+    color: #fff;
+}
+
+.ctrl-mini-start.ready {
+    border-color: #22c55e;
+    background: #16a34a;
+    color: #fff;
 }
 
 .ctrl-pad-area {

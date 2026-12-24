@@ -4344,10 +4344,13 @@ function initWebRTCHost() {
             for (let i = 0; i < MAX_PLAYERS; i++) {
                 const p = list.find(x => x.slot === i);
                 if (p) {
-                    const meta = p.p2pOpen
-                        ? ('P2P' + (p.rtt !== null ? ' ' + p.rtt + 'ms' : ''))
-                        : (p.rtt !== null ? p.rtt + 'ms' : 'Ready');
-                    html += `<div class="rtc-slot joined" style="--slot-color:${p.color}">
+                    const inLobby = !(G && G.isStarted);
+                    const meta = (inLobby && p.ready)
+                        ? 'READY'
+                        : (p.p2pOpen
+                            ? ('P2P' + (p.rtt !== null ? ' ' + p.rtt + 'ms' : ''))
+                            : (p.rtt !== null ? p.rtt + 'ms' : 'Joined'));
+                    html += `<div class="rtc-slot joined${(inLobby && p.ready) ? ' is-ready' : ''}" style="--slot-color:${p.color}">
                         <span class="rtc-slot-dot"></span>
                         <span class="rtc-slot-label">${p.label}</span>
                         <span class="rtc-slot-meta">${meta}</span>
@@ -4377,7 +4380,7 @@ function initWebRTCHost() {
             fabLabel.textContent = count === 1 ? '1 Player' : `${count} Players`;
             statusText.textContent = count === MAX_PLAYERS
                 ? 'Lobby full (4/4 ready!)'
-                : `${count}/4 player${count > 1 ? 's' : ''} joined — scan to join`;
+                : `${count}/4 player${count > 1 ? 's' : ''} — tap START on phones`;
             if (pingEl) {
                 const p2pCount = list.filter(p => p.p2pOpen).length;
                 if (p2pCount > 0) {
@@ -4489,6 +4492,7 @@ function initWebRTCHost() {
             input: { left: false, right: false, jump: false, retry: false },
             score: 0,
             deaths: 0,
+            ready: false,
             pc: null,
             dc: null,
             p2pOpen: false,
@@ -4529,6 +4533,27 @@ function initWebRTCHost() {
         }
     }
 
+    function broadcastGameState() {
+        const started = !!(G && G.isStarted);
+        window.REMOTE_PLAYERS.forEach(p => {
+            publishHostTo(p.id, { type: started ? 'game-started' : 'in-lobby' });
+        });
+    }
+
+    function launchGameIfAllReady() {
+        const list = window.REMOTE_PLAYERS;
+        if (!list.length || (G && G.isStarted)) return;
+        const allReady = list.every(p => p.ready);
+        if (allReady) {
+            list.forEach(p => { p.ready = false; });
+            setLobbyOpen(false);
+            if (G && !G.isStarted) {
+                G.startAnimation();
+            }
+            broadcastGameState();
+            renderPlayersUI();
+        }
+    }
     function disconnectAllPlayers() {
         window.REMOTE_PLAYERS.slice().forEach(p => {
             publishHostTo(p.id, { type: 'bye' });
@@ -4613,7 +4638,8 @@ function initWebRTCHost() {
                     type: 'welcome',
                     slot: p.slot,
                     label: p.label,
-                    color: p.color
+                    color: p.color,
+                    inLobby: !(G && G.isStarted)
                 });
                 startP2POfferFor(p);
                 return;
@@ -4644,7 +4670,14 @@ function initWebRTCHost() {
                 return;
             }
             if (msg.type === 'action') {
-                if (msg.key === 'retry') {
+                if (msg.key === 'ready') {
+                    if (!G || !G.isStarted) {
+                        p.ready = !p.ready;
+                        publishHostTo(pid, { type: 'ready-ack', ready: p.ready });
+                        renderPlayersUI();
+                        launchGameIfAllReady();
+                    }
+                } else if (msg.key === 'retry') {
                     p.input.retry = true;
                     syncGlobalRemoteDown();
                     setTimeout(() => {
@@ -4656,7 +4689,10 @@ function initWebRTCHost() {
                     beepSound();
                 } else if (msg.key === 'exit' && G && G.isStarted && G.timerActive) {
                     G.mainMenu();
+                    window.REMOTE_PLAYERS.forEach(pl => { pl.ready = false; });
                     setLobbyOpen(true);
+                    broadcastGameState();
+                    renderPlayersUI();
                 }
             }
         });
@@ -4697,10 +4733,13 @@ function initWebRTCHost() {
 
     if (startBtn) {
         startBtn.addEventListener('click', () => {
+            window.REMOTE_PLAYERS.forEach(p => { p.ready = false; });
             setLobbyOpen(false);
             if (G && !G.isStarted) {
                 G.startAnimation();
             }
+            broadcastGameState();
+            renderPlayersUI();
         });
     }
 
@@ -4740,6 +4779,7 @@ function initWebRTCController() {
     const rightBtn = document.getElementById('ctrl-right');
     const jumpZone = document.getElementById('ctrl-jump-zone');
     const jumpBtn = document.getElementById('ctrl-jump');
+    const startCtrlBtn = document.getElementById('ctrl-start');
     const retryBtn = document.getElementById('ctrl-retry');
     const diffBtn = document.getElementById('ctrl-diff');
     const escBtn = document.getElementById('ctrl-esc');
@@ -4915,6 +4955,19 @@ function initWebRTCController() {
     jumpZone.addEventListener('pointerup', e => { if (e.pointerType !== 'touch') setJump(false); });
     jumpZone.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') setJump(false); });
 
+    let isReady = false;
+
+    function updateStartBtn(inLobby, readyVal) {
+        if (!startCtrlBtn) return;
+        isReady = !!readyVal;
+        startCtrlBtn.classList.toggle('hidden', !inLobby);
+        startCtrlBtn.classList.toggle('ready', isReady);
+        startCtrlBtn.textContent = isReady ? 'READY' : 'START';
+    }
+
+    if (startCtrlBtn) {
+        startCtrlBtn.addEventListener('click', () => sendAction('ready'));
+    }
     retryBtn.addEventListener('click', () => sendAction('retry'));
     diffBtn.addEventListener('click', () => sendAction('difficulty'));
     escBtn.addEventListener('click', () => sendAction('exit'));
@@ -4976,6 +5029,9 @@ function initWebRTCController() {
             }
             if (msg.type === 'welcome') {
                 applyPlayerIdentity(msg.label, msg.color);
+                if (typeof msg.inLobby === 'boolean') {
+                    updateStartBtn(msg.inLobby, false);
+                }
                 if (!connectedToHost) {
                     connectedToHost = true;
                     if (helloTimer) { clearInterval(helloTimer); helloTimer = null; }
@@ -4988,6 +5044,18 @@ function initWebRTCController() {
                         publishCtrl({ type: 'ping', t: performance.now(), rtt: lastRtt });
                     }, 2000);
                 }
+                return;
+            }
+            if (msg.type === 'ready-ack') {
+                updateStartBtn(true, !!msg.ready);
+                return;
+            }
+            if (msg.type === 'game-started') {
+                updateStartBtn(false, false);
+                return;
+            }
+            if (msg.type === 'in-lobby') {
+                updateStartBtn(true, false);
                 return;
             }
             if (msg.type === 'rtc-offer' && msg.sdp) {
