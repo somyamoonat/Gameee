@@ -1,5 +1,5 @@
 // ============================================================================
-// Ninja vs EVILCORP — Complete Standalone JavaScript Bundle
+// Steal the KITKAT — Complete Standalone JavaScript Bundle
 // Source: https://github.com/js13kGames/ninja-vs-evilcorp
 // ============================================================================
 
@@ -3856,8 +3856,8 @@ class Game {
             return { 'x': G.bandanaSource.x + PLAYER_RADIUS / 2 + i * MAIN_MENU_BANDANA_X_INTERVAL};
         })
 
-        G.mainTitle = 'NINJA';
-        G.interTitle = 'VS';
+        G.mainTitle = 'STEAL';
+        G.interTitle = 'THE';
 
         interp(G, 'introAlpha', 1, 0, 1, 2, null, () => {
             if (!G.isStarted && !window.IS_PHONE_CONNECTED && window.showPhoneConnectModal) {
@@ -4232,7 +4232,7 @@ class Game {
                 R.strokeStyle = '#f00';
                 R.lineWidth = 5;
                 R.font = italicFont(96);
-                outlinedText('EVILCORP', LEVEL_WIDTH / 2, -30);
+                outlinedText('KITKAT', LEVEL_WIDTH / 2, -30);
 
                 wrap(() => {
                     const ninjaScale = 1.5;
