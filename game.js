@@ -725,8 +725,9 @@ BUILDINGS_BACKGROUND = [
 
 SKY_BACKGROUND = createCanvas(1, CANVAS_HEIGHT, (c) => {
     const gradient = c.createLinearGradient(0, 0, 0, CANVAS_HEIGHT);
-    gradient.addColorStop(0, '#00032c');
-    gradient.addColorStop(0.7, '#14106f');
+    gradient.addColorStop(0, '#04121d');
+    gradient.addColorStop(0.55, '#0b2a3c');
+    gradient.addColorStop(1, '#134048');
     return gradient;
 });
 
@@ -746,11 +747,11 @@ LEVEL_BACKGROUND_PATTERN = createCanvasPattern(CELL_SIZE * 4, CELL_SIZE * 6, (c,
 });
 
 LEVEL_COLORS = [
-    '#29c2fd',
-    '#ffbbb9',
-    '#c0a4ff',
-    '#5ce5b8',
-    '#ffc4ec'
+    '#3d7c68', // holly pine green
+    '#c85a5a', // warm cranberry
+    '#5e93b8', // frosted winter blue
+    '#7c6296', // plum sugar
+    '#b58d52'  // gingerbread gold
 ];
 
 darken = (color, amount = 0.5) => {
@@ -1121,6 +1122,37 @@ renderCharacter = (
         context.drawImage(body, 0, 0);
 
         renderEyes(context, clock);
+
+        // Festive Santa hat (for ninjas, skip guards)
+        if (body !== GUARD_BODY) {
+            context.save();
+            // Red cone hat
+            context.fillStyle = '#dc2626';
+            context.beginPath();
+            context.moveTo(1, 2);
+            context.lineTo(body.width - 1, 2);
+            context.lineTo(body.width * 0.25, -10);
+            context.closePath();
+            context.fill();
+
+            // Floppy tail tip
+            context.beginPath();
+            context.moveTo(body.width * 0.25, -10);
+            context.lineTo(-2, -6);
+            context.lineTo(body.width * 0.3, -4);
+            context.closePath();
+            context.fill();
+
+            // White fur brim
+            context.fillStyle = '#f8fafc';
+            context.fillRect(0, 0, body.width, 4);
+
+            // White pom-pom
+            context.beginPath();
+            context.arc(-3, -6, 3, 0, Math.PI * 2);
+            context.fill();
+            context.restore();
+        }
     });
 
     // Legs
@@ -2462,15 +2494,46 @@ class Level {
         // Renderables
         this.renderables.forEach(x => wrap(() => x.render()));
 
-        // Matrix
-        R.fs(this.obstacleColor);
+        // Matrix (with crisp Christmas snow caps on exposed top edges)
         for (let row = 0 ; row < LEVEL_ROWS ; row++) {
-            for (let col = 0 ; col < LEVEL_ROWS ; col++) {
+            for (let col = 0 ; col < LEVEL_COLS ; col++) {
                 if (this.definition.matrix[row][col]) {
+                    R.fs(this.obstacleColor);
                     fr(col * CELL_SIZE, row * CELL_SIZE, CELL_SIZE, CELL_SIZE);
+
+                    // Snow cap on top of platforms (inside the level ceiling)
+                    if (row > 0 && !this.definition.matrix[row - 1][col]) {
+                        R.fs('rgba(248, 250, 252, 0.88)');
+                        fr(col * CELL_SIZE, row * CELL_SIZE, CELL_SIZE, 5);
+                    }
                 }
             }
         }
+
+        // Festive twinkling Christmas string lights along the top ceiling
+        wrap(() => {
+            const bulbColors = ['#ef4444', '#22c55e', '#facc15', '#38bdf8'];
+            R.strokeStyle = 'rgba(0,0,0,0.45)';
+            R.lineWidth = 2;
+            beginPath();
+            for (let x = CELL_SIZE; x <= LEVEL_WIDTH - CELL_SIZE; x += 20) {
+                const sag = Math.sin((x / 80) * Math.PI) * 5 + 4;
+                if (x === CELL_SIZE) moveTo(x, CELL_SIZE + sag);
+                else lineTo(x, CELL_SIZE + sag);
+            }
+            stroke();
+
+            for (let i = 0, x = CELL_SIZE + 14; x < LEVEL_WIDTH - CELL_SIZE; i++, x += 36) {
+                const sag = Math.sin((x / 80) * Math.PI) * 5 + 5;
+                const col = bulbColors[i % bulbColors.length];
+                const pulse = 0.55 + 0.45 * sin(G.clock * 4 + i * 1.1);
+                R.globalAlpha = pulse * 0.45;
+                fs(col);
+                fillCircle(x, CELL_SIZE + sag + 3, 7);
+                R.globalAlpha = pulse;
+                fillCircle(x, CELL_SIZE + sag + 3, 3.2);
+            }
+        });
     }
 
     particle(properties) {
@@ -4209,33 +4272,30 @@ class Game {
 
         if (DEBUG) logPerf('sky');
 
-        // Moon
+        // Twinkling stars
         wrap(() => {
-            fs('#fff');
+            const starRng = createNumberGenerator(7);
+            for (let i = 0; i < 60; i++) {
+                const sx = starRng.floating() * CANVAS_WIDTH;
+                const sy = starRng.floating() * CANVAS_HEIGHT * 0.6;
+                const sr = starRng.between(1, 2.5);
+                R.globalAlpha = 0.3 + 0.7 * (sin(G.clock * starRng.between(1.5, 4) + i) * 0.5 + 0.5);
+                fs('#fef9c3');
+                fillCircle(sx, sy, sr);
+            }
+        });
+
+        // Moon with soft winter halo
+        wrap(() => {
+            R.globalAlpha = 0.14;
+            fs('#e0f2fe');
+            fillCircle(CANVAS_WIDTH - 200, 100, 78);
+            R.globalAlpha = 1;
+            fs('#f8fafc');
             fillCircle(CANVAS_WIDTH - 200, 100, 50);
-        })
+        });
 
         if (DEBUG) logPerf('moon');
-
-        // Thunder
-        if (G.clock % THUNDER_INTERVAL < 0.3) {
-            if (G.clock % 0.1 < 0.05) {
-                fs('rgba(255, 255, 255, 0.2)');
-                fr(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-            }
-
-            R.strokeStyle = '#fff';
-            R.lineWidth = 4;
-            let x = createNumberGenerator(G.clock / THUNDER_INTERVAL).floating() * CANVAS_WIDTH;
-            beginPath();
-            for (let y = 0 ; y <= CANVAS_HEIGHT ; y += 40) {
-                x += rnd(-40, 40);
-                lineTo(x, y);
-            }
-            stroke();
-        }
-
-        if (DEBUG) logPerf('thunder');
 
         // Buildings in the background
         BUILDINGS_BACKGROUND.forEach((layer, i) => wrap (() => {
@@ -4251,26 +4311,24 @@ class Game {
 
         if (DEBUG) logPerf('builds bg');
 
-        // Rain
+        // Gentle falling Christmas snow
         wrap(() => {
-            fs('rgba(255,255,255,0.4)');
             const rng = createNumberGenerator(1);
-            for (let i = 0 ; i < 200 ; i++) {
-                const startX = rng.between(-0.2, 1);
-                const startRatio = rng.floating();
-                const speed = rng.between(1, 2);
+            for (let i = 0; i < 160; i++) {
+                const startX = rng.floating();
+                const startY = rng.floating();
+                const speed = rng.between(0.05, 0.16);
+                const radius = rng.between(1.5, 4);
+                const swayAmp = rng.between(10, 35);
+                const swaySpeed = rng.between(0.8, 2.2);
+                const alpha = rng.between(0.35, 0.9);
 
-                const rainDropAngle = PI * 14 / 32 + rng.between(-1, 1) * PI / 64;
+                const y = ((startY + G.clock * speed) % 1.08) * CANVAS_HEIGHT - 12;
+                const x = (startX * CANVAS_WIDTH + sin(G.clock * swaySpeed + i) * swayAmp + CANVAS_WIDTH) % CANVAS_WIDTH;
 
-                const ratio = (startRatio + G.clock * speed) % 1.2;
-                const xRatio = startX + cos(rainDropAngle) * ratio;
-                const yRatio = sin(rainDropAngle) * ratio;
-
-                wrap(() => {
-                    translate(xRatio * CANVAS_WIDTH, yRatio * CANVAS_HEIGHT);
-                    rotate(rainDropAngle);
-                    fr(0, 0, -RAIN_DROP_LENGTH, 1);
-                });
+                R.globalAlpha = alpha;
+                fs('#f8fafc');
+                fillCircle(x, y, radius);
             }
         });
 
@@ -4326,6 +4384,22 @@ class Game {
                 R.lineWidth = 5;
                 R.font = italicFont(96);
                 outlinedText('KITKAT', LEVEL_WIDTH / 2, -30);
+
+                // Christmas lights around rooftop KITKAT sign
+                wrap(() => {
+                    const bulbColors = ['#ef4444', '#22c55e', '#facc15', '#38bdf8'];
+                    const left = LEVEL_WIDTH / 2 - CELL_SIZE * 5.6;
+                    const right = LEVEL_WIDTH / 2 + CELL_SIZE * 5.6;
+                    for (let i = 0, x = left; x <= right; i++, x += 38) {
+                        const col = bulbColors[i % bulbColors.length];
+                        const pulse = 0.55 + 0.45 * sin(G.clock * 4.5 + i * 0.9);
+                        R.globalAlpha = pulse * 0.45;
+                        fs(col);
+                        fillCircle(x, -CELL_SIZE * 2, 8);
+                        R.globalAlpha = pulse;
+                        fillCircle(x, -CELL_SIZE * 2, 3.8);
+                    }
+                });
 
                 wrap(() => {
                     const ninjaScale = 1.5;
