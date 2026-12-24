@@ -3927,7 +3927,7 @@ class Game {
         G.timer = 0;
         G.timerActive = false;
 
-        G.difficulty = SUPER_EASY_DIFFICULTY;
+        G.difficulty = EASY_DIFFICULTY;
         G.wasDifficultyChangedDuringRun = false;
         G.difficultyPromptShown = false;
 
