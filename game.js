@@ -4851,6 +4851,17 @@ function initWebRTCController() {
     const joystickEl = document.getElementById('ctrl-joystick');
     const joyKnob = document.getElementById('ctrl-joy-knob');
     const layoutToggleBtn = document.getElementById('ctrl-layout-toggle');
+    const hudBtn = document.getElementById('ctrl-hud-btn');
+    const hudBar = document.getElementById('ctrl-hud-bar');
+    const hudTargetLabel = document.getElementById('ctrl-hud-target');
+    const hudSizeDec = document.getElementById('ctrl-size-dec');
+    const hudSizeInc = document.getElementById('ctrl-size-inc');
+    const hudAlphaDec = document.getElementById('ctrl-alpha-dec');
+    const hudAlphaInc = document.getElementById('ctrl-alpha-inc');
+    const hudResetBtn = document.getElementById('ctrl-hud-reset');
+    const hudDoneBtn = document.getElementById('ctrl-hud-done');
+    const deckLeft = document.getElementById('ctrl-deck-left');
+    const deckRight = document.getElementById('ctrl-deck-right');
     const leftBtn = document.getElementById('ctrl-left');
     const rightBtn = document.getElementById('ctrl-right');
     const jumpZone = document.getElementById('ctrl-jump-zone');
@@ -5166,6 +5177,196 @@ function initWebRTCController() {
     }
 
     applyCtrlMode(ctrlMode);
+
+    // --- Custom HUD Editor (drag position, resize, opacity, saved per device) ---
+    const HUD_STORAGE_KEY = 'nve_hud_layout_v1';
+    const DEFAULT_HUD = {
+        move: { x: 0, y: 0, scale: 1, opacity: 1 },
+        jump: { x: 0, y: 0, scale: 1, opacity: 1 }
+    };
+    let hudLayout = {
+        move: Object.assign({}, DEFAULT_HUD.move),
+        jump: Object.assign({}, DEFAULT_HUD.jump)
+    };
+    try {
+        const saved = JSON.parse(localStorage.getItem(HUD_STORAGE_KEY) || 'null');
+        if (saved && saved.move && saved.jump) {
+            ['move', 'jump'].forEach(k => {
+                hudLayout[k] = {
+                    x: Number(saved[k].x) || 0,
+                    y: Number(saved[k].y) || 0,
+                    scale: limit(0.6, Number(saved[k].scale) || 1, 1.5),
+                    opacity: limit(0.35, Number(saved[k].opacity) || 1, 1)
+                };
+            });
+        }
+    } catch (e) {}
+
+    const hudDecks = { move: deckLeft, jump: deckRight };
+    let hudEditing = false;
+    let selectedHudKey = 'move';
+
+    function saveHudLayout() {
+        try { localStorage.setItem(HUD_STORAGE_KEY, JSON.stringify(hudLayout)); } catch (e) {}
+    }
+
+    function applyHudLayout() {
+        ['move', 'jump'].forEach(k => {
+            const el = hudDecks[k];
+            if (!el) return;
+            const cfg = hudLayout[k];
+            el.style.transform = `translate(${cfg.x.toFixed(1)}px, ${cfg.y.toFixed(1)}px) scale(${cfg.scale.toFixed(2)})`;
+            el.style.opacity = String(cfg.opacity.toFixed(2));
+            el.classList.toggle('hud-selected', hudEditing && selectedHudKey === k);
+        });
+        if (hudTargetLabel) {
+            const cfg = hudLayout[selectedHudKey];
+            hudTargetLabel.textContent = `${selectedHudKey.toUpperCase()} · ${Math.round(cfg.scale * 100)}% · ${Math.round(cfg.opacity * 100)}%`;
+        }
+    }
+
+    function setHudEditing(on) {
+        hudEditing = !!on;
+        if (ui) ui.classList.toggle('ctrl-editing', hudEditing);
+        if (hudBar) hudBar.classList.toggle('hidden', !hudEditing);
+        if (hudBtn) {
+            hudBtn.classList.toggle('ctrl-hud-active-btn', hudEditing);
+            hudBtn.textContent = hudEditing ? 'EDITING' : 'HUD';
+        }
+        if (hudEditing) {
+            state.left = state.right = state.jump = false;
+            resetJoystickVisual();
+            sendState();
+        } else {
+            saveHudLayout();
+        }
+        applyHudLayout();
+    }
+
+    if (hudBtn) {
+        hudBtn.addEventListener('click', () => setHudEditing(!hudEditing));
+    }
+    if (hudDoneBtn) {
+        hudDoneBtn.addEventListener('click', () => setHudEditing(false));
+    }
+    if (hudResetBtn) {
+        hudResetBtn.addEventListener('click', () => {
+            hudLayout.move = Object.assign({}, DEFAULT_HUD.move);
+            hudLayout.jump = Object.assign({}, DEFAULT_HUD.jump);
+            saveHudLayout();
+            applyHudLayout();
+        });
+    }
+    if (hudSizeDec) {
+        hudSizeDec.addEventListener('click', () => {
+            hudLayout[selectedHudKey].scale = limit(0.6, +(hudLayout[selectedHudKey].scale - 0.1).toFixed(2), 1.5);
+            saveHudLayout();
+            applyHudLayout();
+        });
+    }
+    if (hudSizeInc) {
+        hudSizeInc.addEventListener('click', () => {
+            hudLayout[selectedHudKey].scale = limit(0.6, +(hudLayout[selectedHudKey].scale + 0.1).toFixed(2), 1.5);
+            saveHudLayout();
+            applyHudLayout();
+        });
+    }
+    if (hudAlphaDec) {
+        hudAlphaDec.addEventListener('click', () => {
+            hudLayout[selectedHudKey].opacity = limit(0.35, +(hudLayout[selectedHudKey].opacity - 0.1).toFixed(2), 1);
+            saveHudLayout();
+            applyHudLayout();
+        });
+    }
+    if (hudAlphaInc) {
+        hudAlphaInc.addEventListener('click', () => {
+            hudLayout[selectedHudKey].opacity = limit(0.35, +(hudLayout[selectedHudKey].opacity + 0.1).toFixed(2), 1);
+            saveHudLayout();
+            applyHudLayout();
+        });
+    }
+
+    // Intercept drags on control decks when HUD edit mode is active
+    ['move', 'jump'].forEach(key => {
+        const el = hudDecks[key];
+        if (!el) return;
+        let dragStart = null;
+
+        function startDrag(clientX, clientY) {
+            selectedHudKey = key;
+            el.classList.add('hud-dragging');
+            dragStart = {
+                x: clientX,
+                y: clientY,
+                ox: hudLayout[key].x,
+                oy: hudLayout[key].y
+            };
+            applyHudLayout();
+        }
+
+        function moveDrag(clientX, clientY) {
+            if (!dragStart) return;
+            const isRotated = window.innerHeight > window.innerWidth;
+            const dx = isRotated ? (clientY - dragStart.y) : (clientX - dragStart.x);
+            const dy = isRotated ? (dragStart.x - clientX) : (clientY - dragStart.y);
+            hudLayout[key].x = limit(-280, dragStart.ox + dx, 280);
+            hudLayout[key].y = limit(-180, dragStart.oy + dy, 180);
+            applyHudLayout();
+        }
+
+        function endDrag() {
+            if (!dragStart) return;
+            dragStart = null;
+            el.classList.remove('hud-dragging');
+            saveHudLayout();
+        }
+
+        el.addEventListener('touchstart', e => {
+            if (!hudEditing) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.touches && e.touches.length) {
+                startDrag(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { capture: true, passive: false });
+        el.addEventListener('touchmove', e => {
+            if (!hudEditing || !dragStart) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.touches && e.touches.length) {
+                moveDrag(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { capture: true, passive: false });
+        el.addEventListener('touchend', e => {
+            if (!hudEditing || !dragStart) return;
+            e.preventDefault();
+            e.stopPropagation();
+            endDrag();
+        }, { capture: true, passive: false });
+        el.addEventListener('touchcancel', e => {
+            if (!hudEditing || !dragStart) return;
+            e.preventDefault();
+            e.stopPropagation();
+            endDrag();
+        }, { capture: true, passive: false });
+
+        el.addEventListener('pointerdown', e => {
+            if (!hudEditing || e.pointerType === 'touch') return;
+            e.preventDefault();
+            e.stopPropagation();
+            startDrag(e.clientX, e.clientY);
+        }, { capture: true });
+        window.addEventListener('pointermove', e => {
+            if (!hudEditing || e.pointerType === 'touch' || !dragStart) return;
+            moveDrag(e.clientX, e.clientY);
+        });
+        window.addEventListener('pointerup', e => {
+            if (!hudEditing || e.pointerType === 'touch' || !dragStart) return;
+            endDrag();
+        });
+    });
+
+    applyHudLayout();
 
     let isReady = false;
 

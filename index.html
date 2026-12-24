@@ -63,6 +63,7 @@
             </div>
             <div class="ctrl-brand">NINJA PAD</div>
             <div class="ctrl-meta-btns">
+                <button id="ctrl-hud-btn" class="ctrl-mini" type="button" title="Customize button positions, size, and opacity">HUD</button>
                 <button id="ctrl-layout-toggle" class="ctrl-mini" type="button" title="Switch between buttons and joystick">STICK</button>
                 <button id="ctrl-start" class="ctrl-mini ctrl-mini-start hidden" type="button">START</button>
                 <button id="ctrl-retry" class="ctrl-mini" type="button">RETRY</button>
@@ -71,8 +72,18 @@
             </div>
         </header>
 
+        <div id="ctrl-hud-bar" class="ctrl-hud-bar hidden" role="toolbar" aria-label="HUD editor toolbar">
+            <span id="ctrl-hud-target" class="ctrl-hud-target">Drag controls · MOVE</span>
+            <button id="ctrl-size-dec" class="ctrl-hud-btn" type="button" title="Smaller">Size −</button>
+            <button id="ctrl-size-inc" class="ctrl-hud-btn" type="button" title="Larger">Size +</button>
+            <button id="ctrl-alpha-dec" class="ctrl-hud-btn" type="button" title="More transparent">Alpha −</button>
+            <button id="ctrl-alpha-inc" class="ctrl-hud-btn" type="button" title="More opaque">Alpha +</button>
+            <button id="ctrl-hud-reset" class="ctrl-hud-btn" type="button">Reset</button>
+            <button id="ctrl-hud-done" class="ctrl-hud-btn ctrl-hud-done" type="button">Done</button>
+        </div>
+
         <main class="ctrl-pad-area">
-            <section class="ctrl-deck ctrl-deck-left">
+            <section id="ctrl-deck-left" class="ctrl-deck ctrl-deck-left" data-hud-key="move">
                 <div id="ctrl-dpad" class="ctrl-dpad" aria-label="Movement pad">
                     <div id="ctrl-left" class="ctrl-btn ctrl-dir">
                         <svg class="ctrl-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -103,7 +114,7 @@
                 <span class="ctrl-grip"></span>
             </div>
 
-            <section class="ctrl-deck ctrl-deck-right">
+            <section id="ctrl-deck-right" class="ctrl-deck ctrl-deck-right" data-hud-key="jump">
                 <div id="ctrl-jump-zone" class="ctrl-jump-zone">
                     <div id="ctrl-jump" class="ctrl-btn ctrl-jump" aria-label="Jump button">
                         <svg class="ctrl-icon ctrl-icon-jump" viewBox="0 0 24 24" aria-hidden="true">

@@ -590,6 +590,88 @@ html, body {
     background: #32323a;
 }
 
+/* --- Custom HUD Editor --- */
+.ctrl-hud-bar {
+    position: absolute;
+    top: 56px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: #17171a;
+    border: 1px solid #3f3f46;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+    flex-wrap: nowrap;
+    max-width: calc(100% - 20px);
+    overflow-x: auto;
+}
+
+.ctrl-hud-target {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    color: #a1a1aa;
+    white-space: nowrap;
+    padding-right: 6px;
+    border-right: 1px solid #2e2e33;
+}
+
+.ctrl-hud-btn {
+    padding: 6px 10px;
+    border-radius: 999px;
+    border: 1px solid #3f3f46;
+    background: #27272c;
+    color: #f4f4f5;
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.ctrl-hud-btn:active {
+    background: #3f3f46;
+}
+
+.ctrl-hud-done {
+    border-color: #22c55e;
+    background: #16a34a;
+    color: #fff;
+}
+
+.ctrl-editing .ctrl-deck {
+    position: relative;
+    z-index: 25;
+    outline: 2px dashed rgba(255, 255, 255, 0.28);
+    outline-offset: 6px;
+    border-radius: 26px;
+    cursor: grab;
+}
+
+.ctrl-editing .ctrl-deck.hud-selected {
+    outline: 2px dashed var(--player-color, #ef4444);
+    z-index: 30;
+}
+
+.ctrl-editing .ctrl-deck.hud-dragging {
+    cursor: grabbing;
+}
+
+.ctrl-editing .ctrl-spine {
+    opacity: 0.2;
+}
+
+.ctrl-editing .ctrl-hud-active-btn {
+    border-color: var(--player-color, #ef4444);
+    background: var(--player-color, #dc2626);
+    color: #fff;
+}
+
 .ctrl-btn {
     position: relative;
     flex: 1;
