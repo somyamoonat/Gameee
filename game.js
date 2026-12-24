@@ -3151,21 +3151,106 @@ var jsfxr = function(settings) {
         output += base64Characters[a >> 18] + base64Characters[a >> 12 & 63] + base64Characters[a >> 6 & 63] + base64Characters[a & 63];
     }
 
-    var audio = new Audio();
-    audio.src = output;
-    return () => audio.play();
+    var wavBytes = new Uint8Array(data.slice(0, used));
+    var fallbackAudio = new Audio();
+    fallbackAudio.src = output;
+
+    return {
+        wavBuffer: wavBytes.buffer,
+        fallbackAudio: fallbackAudio
+    };
 };
 
 
 // --- src/js/sound/sounds.js ---
-sound = definition => {
-    const pool = Array(5).fill(0).map(() => jsfxr(definition));
-    return () => {
-        // Cycle the queue by removing the first value and moving it to the last
-        pool.push(pool.shift());
+let GAME_AUDIO_CTX = null;
+let GAME_SOUND_MUTED = false;
+let GAME_SOUND_UNLOCKED = false;
+const PENDING_SOUNDS = [];
 
-        // Play the sound
-        pool[0]();
+function getAudioCtx() {
+    if (!GAME_AUDIO_CTX && (window.AudioContext || window.webkitAudioContext)) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        GAME_AUDIO_CTX = new Ctx();
+    }
+    return GAME_AUDIO_CTX;
+}
+
+function updateSoundButtonUI() {
+    const btn = document.getElementById('sound-toggle');
+    const icon = document.getElementById('sound-icon');
+    const label = document.getElementById('sound-label');
+    if (!btn || !icon || !label) return;
+    if (GAME_SOUND_MUTED) {
+        btn.classList.remove('sound-on');
+        icon.innerHTML = '&#128263;';
+        label.textContent = 'Muted';
+    } else if (GAME_SOUND_UNLOCKED) {
+        btn.classList.add('sound-on');
+        icon.innerHTML = '&#128266;';
+        label.textContent = 'Sound On';
+    } else {
+        btn.classList.remove('sound-on');
+        icon.innerHTML = '&#128263;';
+        label.textContent = 'Enable Sound';
+    }
+}
+
+function unlockGameAudio() {
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+        ctx.resume().then(() => {
+            GAME_SOUND_UNLOCKED = ctx.state === 'running';
+            updateSoundButtonUI();
+        }).catch(() => {});
+    } else if (ctx.state === 'running') {
+        GAME_SOUND_UNLOCKED = true;
+        updateSoundButtonUI();
+    }
+    while (PENDING_SOUNDS.length) {
+        PENDING_SOUNDS.shift()();
+    }
+}
+
+sound = definition => {
+    const entry = jsfxr(definition);
+    let audioBuffer = null;
+    let decodingStarted = false;
+
+    function ensureDecoded() {
+        if (decodingStarted || audioBuffer) return;
+        const ctx = getAudioCtx();
+        if (!ctx) return;
+        decodingStarted = true;
+        ctx.decodeAudioData(entry.wavBuffer.slice(0))
+            .then(buf => { audioBuffer = buf; })
+            .catch(() => { decodingStarted = false; });
+    }
+
+    PENDING_SOUNDS.push(ensureDecoded);
+
+    return () => {
+        if (GAME_SOUND_MUTED) return;
+        const ctx = getAudioCtx();
+        if (ctx) {
+            if (ctx.state === 'suspended') {
+                ctx.resume().catch(() => {});
+            }
+            ensureDecoded();
+            if (audioBuffer && ctx.state === 'running') {
+                const src = ctx.createBufferSource();
+                src.buffer = audioBuffer;
+                src.connect(ctx.destination);
+                src.start(0);
+                return;
+            }
+        }
+        try {
+            entry.fallbackAudio.currentTime = 0;
+            const p = entry.fallbackAudio.play();
+            if (p && p.catch) p.catch(() => {});
+        } catch (e) {}
     };
 };
 
@@ -4196,6 +4281,7 @@ function initWebRTCController() {
     const fab = document.getElementById('rtc-fab');
     const modal = document.getElementById('rtc-modal');
     const ui = document.getElementById('controller-ui');
+    const hostTopBar = document.getElementById('host-top-bar');
     const dot = document.getElementById('ctrl-dot');
     const statusText = document.getElementById('ctrl-status-text');
     const pingEl = document.getElementById('ctrl-ping');
@@ -4213,6 +4299,7 @@ function initWebRTCController() {
     const escBtn = document.getElementById('ctrl-esc');
 
     if (gameWrap) gameWrap.classList.add('hidden');
+    if (hostTopBar) hostTopBar.classList.add('hidden');
     if (fab) fab.classList.add('hidden');
     if (modal) modal.classList.add('hidden');
     if (ui) ui.classList.remove('hidden');
@@ -4409,6 +4496,29 @@ onload = () => {
     }
 
     initWebRTCHost();
+
+    // Unlock Web Audio on any click/tap on the host tab (bypasses autoplay block for phone-only play)
+    const soundBtn = document.getElementById('sound-toggle');
+    if (soundBtn) {
+        soundBtn.addEventListener('click', e => {
+            e.stopPropagation();
+            if (!GAME_SOUND_UNLOCKED) {
+                GAME_SOUND_MUTED = false;
+                unlockGameAudio();
+                setTimeout(() => { if (!GAME_SOUND_MUTED) beepSound(); }, 60);
+            } else {
+                GAME_SOUND_MUTED = !GAME_SOUND_MUTED;
+                updateSoundButtonUI();
+                if (!GAME_SOUND_MUTED) beepSound();
+            }
+        });
+    }
+    ['pointerdown', 'click', 'keydown'].forEach(evt => {
+        window.addEventListener(evt, () => {
+            if (!GAME_SOUND_UNLOCKED) unlockGameAudio();
+        }, { passive: true });
+    });
+    updateSoundButtonUI();
 
     CANVAS.width = CANVAS_WIDTH;
     CANVAS.height = CANVAS_HEIGHT;
