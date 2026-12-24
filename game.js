@@ -1208,6 +1208,8 @@ class Player {
         this.alive = true;
         this.invulnTimer = 0;
         this.respawnTimer = 0;
+        this.speedTimer = 0;
+        this.ghostTimer = 0;
 
         this.bandanaTrail = [];
     }
@@ -1253,6 +1255,8 @@ class Player {
             if (this.respawnTimer <= 0 && !this.level.ended) {
                 this.alive = true;
                 this.invulnTimer = 1.2;
+                this.speedTimer = 0;
+                this.ghostTimer = 0;
                 this.x = this.spawnX;
                 this.y = this.spawnY;
                 this.vX = this.vY = 0;
@@ -1270,6 +1274,12 @@ class Player {
         }
         if (this.invulnTimer > 0) {
             this.invulnTimer = max(0, this.invulnTimer - e);
+        }
+        if (this.speedTimer > 0) {
+            this.speedTimer = max(0, this.speedTimer - e);
+        }
+        if (this.ghostTimer > 0) {
+            this.ghostTimer = max(0, this.ghostTimer - e);
         }
 
         let remaining = e;
@@ -1340,15 +1350,16 @@ class Player {
             this.y += this.vY * e;
         }
 
-        // Left/right
+        // Left/right (boosted when Speed power-up is active)
+        const speedMult = this.speedTimer > 0 ? 1.45 : 1;
         let dX = 0, targetVX = 0;
         if (this.inputState.left) {
             dX = -1;
-            targetVX = -PLAYER_HORIZONTAL_SPEED;
+            targetVX = -PLAYER_HORIZONTAL_SPEED * speedMult;
         }
         if (this.inputState.right) {
             dX = 1;
-            targetVX = PLAYER_HORIZONTAL_SPEED;
+            targetVX = PLAYER_HORIZONTAL_SPEED * speedMult;
         }
 
         if (this.landed && dX) {
@@ -1581,8 +1592,21 @@ class Player {
         const isMulti = this.level.players && this.level.players.length > 1;
         const bandanaColor = (isMulti && this.meta) ? this.meta.color : '#000';
 
-        if (this.invulnTimer > 0 && Math.floor(this.invulnTimer * 12) % 2 === 0) {
+        if (this.ghostTimer > 0) {
+            R.globalAlpha = 0.35 + sin(G.clock * 12) * 0.1;
+        } else if (this.invulnTimer > 0 && Math.floor(this.invulnTimer * 12) % 2 === 0) {
             R.globalAlpha = 0.45;
+        }
+
+        if (this.speedTimer > 0) {
+            wrap(() => {
+                R.globalAlpha = 0.45 + sin(G.clock * 18) * 0.2;
+                R.strokeStyle = '#facc15';
+                R.lineWidth = 3;
+                beginPath();
+                arc(this.x, this.y, PLAYER_RADIUS + 6, 0, PI * 2);
+                stroke();
+            });
         }
 
         renderBandana(R, this, this.bandanaTrail, bandanaColor);
@@ -1607,6 +1631,85 @@ class Player {
                 fillText(this.meta.label, this.x, tagY + 1);
             });
         }
+    }
+}
+
+
+// --- Power-Up Pickup (Golden Speed Bolt / Ghost Cloak) ---
+class PowerUp {
+    constructor(level, x, y, type) {
+        this.level = level;
+        this.x = x;
+        this.y = y;
+        this.type = type; // 'speed' or 'ghost'
+        this.active = true;
+        this.respawnTimer = 0;
+    }
+
+    cycle(e) {
+        if (!this.active) {
+            this.respawnTimer -= e;
+            if (this.respawnTimer <= 0) {
+                this.active = true;
+            }
+            return;
+        }
+        const players = this.level.players || [];
+        for (let i = 0; i < players.length; i++) {
+            const p = players[i];
+            if (!p || !p.alive) continue;
+            if (dist(this, p) < PLAYER_RADIUS + 16) {
+                this.active = false;
+                this.respawnTimer = 10;
+                if (this.type === 'speed') {
+                    p.speedTimer = 6;
+                } else {
+                    p.ghostTimer = 5;
+                }
+                beepSound();
+                const col = this.type === 'speed' ? '#facc15' : '#c084fc';
+                for (let k = 0; k < 14; k++) {
+                    this.level.particle({
+                        size: [6, 1],
+                        color: col,
+                        duration: rnd(0.25, 0.55),
+                        x: [this.x, rnd(-55, 55)],
+                        y: [this.y, rnd(-55, 55)]
+                    });
+                }
+                return;
+            }
+        }
+    }
+
+    render() {
+        if (!this.active) return;
+        const bob = sin(G.clock * 4) * 4;
+        const isSpeed = this.type === 'speed';
+        const color = isSpeed ? '#facc15' : '#a855f7';
+        const border = isSpeed ? '#fef08a' : '#e9d5ff';
+
+        wrap(() => {
+            translate(this.x, this.y + bob);
+            R.globalAlpha = 0.25 + sin(G.clock * 6) * 0.1;
+            fs(color);
+            fillCircle(0, 0, 17);
+
+            R.globalAlpha = 1;
+            fs(color);
+            R.strokeStyle = border;
+            R.lineWidth = 2;
+            beginPath();
+            arc(0, 0, 12, 0, PI * 2);
+            fill();
+            stroke();
+
+            fs('#09090b');
+            R.font = 'bold 11px Courier, monospace';
+            R.textAlign = 'center';
+            R.textBaseline = 'middle';
+            fillText(isSpeed ? '2X' : 'G', 0, 1);
+        });
     }
 }
 
@@ -1699,7 +1802,7 @@ class PlayerSpotter {
 
         for (let i = 0; i < players.length; i++) {
             const p = players[i];
-            if (!p || !p.alive || p.invulnTimer > 0) {
+            if (!p || !p.alive || p.invulnTimer > 0 || p.ghostTimer > 0) {
                 continue;
             }
 
@@ -2013,6 +2116,10 @@ class Level {
                 }
             }
 
+            if (!hasNextLevel && window.launchConfetti) {
+                window.launchConfetti();
+            }
+
             G.menu = new Menu(titleText, subtitleText);
             G.menu.animateIn();
 
@@ -2029,6 +2136,9 @@ class Level {
                     G.nextLevel();
                 } else {
                     G.endAnimation();
+                    if (window.showPodiumOverlay) {
+                        window.showPodiumOverlay();
+                    }
                 }
             }, 2500);
         });
@@ -2158,6 +2268,31 @@ class Level {
             this.renderables.push(guard);
         });
 
+        // Spawn a Speed or Ghost power-up on Floor 3+ on a reachable open tile
+        if (this.index >= 2) {
+            const candidates = [];
+            for (let row = 2; row < LEVEL_ROWS - 1; row++) {
+                for (let col = 2; col < LEVEL_COLS - 2; col++) {
+                    if (!this.definition.matrix[row][col] && this.definition.matrix[row + 1][col]) {
+                        const px = toMiddleCellCoord(col);
+                        const py = toMiddleCellCoord(row);
+                        const dSpawn = dist({ x: px, y: py }, { x: spawnX, y: spawnY });
+                        const dExit = dist({ x: px, y: py }, { x: exit.x, y: exit.y });
+                        if (dSpawn > CELL_SIZE * 3 && dExit > CELL_SIZE * 3) {
+                            candidates.push([px, py]);
+                        }
+                    }
+                }
+            }
+            if (candidates.length) {
+                const chosen = candidates[(this.index * 7) % candidates.length];
+                const puType = this.index % 2 === 0 ? 'speed' : 'ghost';
+                const pu = new PowerUp(this, chosen[0], chosen[1], puType);
+                this.cyclables.push(pu);
+                this.renderables.push(pu);
+            }
+        }
+
         // Give cyclables a cycle so they're in place
         this.cyclables.forEach((cyclable) => {
             cyclable.cycle(0);
@@ -2182,12 +2317,62 @@ class Level {
         this.renderables = [];
     }
 
+    resolvePlayerCollisions() {
+        if (!window.PVP_COLLISION_ENABLED || !this.players || this.players.length < 2) {
+            return;
+        }
+        const minDist = PLAYER_RADIUS * 1.9;
+        for (let i = 0; i < this.players.length; i++) {
+            const a = this.players[i];
+            if (!a || !a.alive) continue;
+            for (let j = i + 1; j < this.players.length; j++) {
+                const b = this.players[j];
+                if (!b || !b.alive) continue;
+
+                const dx = b.x - a.x;
+                const dy = b.y - a.y;
+                if (abs(dx) < minDist && abs(dy) < PLAYER_RADIUS * 1.9) {
+                    // Check for head-bounce (one ninja landing on top of the other)
+                    if (abs(dx) < PLAYER_RADIUS * 1.5 && abs(dy) > PLAYER_RADIUS * 0.65) {
+                        const top = a.y < b.y ? a : b;
+                        const bottom = a.y < b.y ? b : a;
+                        if (!top.isRising && top.vY >= 0) {
+                            top.y = bottom.y - PLAYER_RADIUS * 1.9;
+                            top.jumpStartY = top.y;
+                            top.jumpStartTime = top.clock;
+                            top.jumpPeakTime = 0.22;
+                            top.jumpEndY = top.y - CELL_SIZE * 2.4;
+                            top.vY = 0;
+                            top.jumpReleased = true;
+                            top.lastLanded = { x: top.x, y: top.y };
+                            jumpSound();
+                            continue;
+                        }
+                    }
+
+                    // Gentle horizontal push-apart (body block)
+                    const push = (minDist - abs(dx)) * 0.35;
+                    const dir = dx >= 0 ? 1 : -1;
+                    const ax = a.x - dir * push;
+                    const bx = b.x + dir * push;
+                    if (!hasBlock(ax - PLAYER_RADIUS, a.y) && !hasBlock(ax + PLAYER_RADIUS, a.y)) {
+                        a.x = ax;
+                    }
+                    if (!hasBlock(bx - PLAYER_RADIUS, b.y) && !hasBlock(bx + PLAYER_RADIUS, b.y)) {
+                        b.x = bx;
+                    }
+                }
+            }
+        }
+    }
+
     cycle(e) {
         e *= G.difficulty.timeFactor;
 
         if (this.started && !this.ended) {
             this.clock += e;
             this.cyclables.forEach(x => x.cycle(e));
+            this.resolvePlayerCollisions();
         }
 
         if (INPUT.jump() && this.waitingForRetry || remoteDown.retry && this.started) {
@@ -3710,11 +3895,13 @@ class Game {
         G.wasDifficultyChangedDuringRun = false;
         G.queuedTweet = null;
 
-        G.level = LEVELS[0];
+        const startIdx = limit(0, Number(window.START_FLOOR_INDEX) || 0, LEVELS.length - 1);
+        G.level = LEVELS[startIdx];
         if (DEBUG) {
-            G.level = LEVELS[getDebugValue('level', 0)];
+            G.level = LEVELS[getDebugValue('level', startIdx)];
         }
         G.level.prepare();
+        if (window.updateFloorLabel) window.updateFloorLabel(G.level.index);
 
         // Fade the title and intertitle out
         interp(G, 'mainTitleAlpha', 1, 0, 0.5);
@@ -3862,6 +4049,7 @@ class Game {
 
         // Prepare the new one
         G.level = LEVELS[G.level.index + 1];
+        if (window.updateFloorLabel) window.updateFloorLabel(G.level.index);
         G.level.prepare();
 
         // Move the camera to the new level, and only then start it
@@ -4239,6 +4427,26 @@ class Game {
         G.renderables.forEach(renderable => wrap(() => renderable.render()));
     }
 
+    jumpToLevel(targetIndex) {
+        const idx = limit(0, targetIndex, LEVELS.length - 1);
+        if (G.level) G.level.stop();
+        G.level = LEVELS[idx];
+        G.level.prepare();
+        if (window.updateFloorLabel) window.updateFloorLabel(idx);
+        if (!G.isStarted) {
+            G.isStarted = true;
+            G.timer = 0;
+            G.wasDifficultyChangedDuringRun = false;
+            interp(G, 'mainTitleAlpha', G.mainTitleAlpha, 0, 0.3);
+            interp(G, 'windowsAlpha', G.windowsAlpha, 0, 0.4);
+        }
+        G.centerLevel(idx, 1.0, 0, () => {
+            G.timerActive = true;
+            G.level.start();
+        });
+        beepSound();
+    }
+
     particle(props) {
         let particle;
         props.onFinish = () => remove(G.renderables, particle);
@@ -4302,6 +4510,23 @@ const MAX_PLAYERS = 4;
 window.REMOTE_PLAYERS = [];
 window.IS_PHONE_CONNECTED = false;
 window.LOBBY_OPEN = false;
+window.PVP_COLLISION_ENABLED = true;
+window.START_FLOOR_INDEX = 0;
+
+window.launchConfetti = () => {
+    const colors = ['#ef4444', '#06b6d4', '#f59e0b', '#22c55e', '#facc15', '#c084fc', '#fff'];
+    for (let i = 0; i < 120; i++) {
+        if (G && G.particle) {
+            G.particle({
+                size: [rnd(8, 14), rnd(4, 8)],
+                color: pick(colors),
+                duration: rnd(1.5, 3.2),
+                x: [rnd(100, CANVAS_WIDTH - 100), rnd(-180, 180)],
+                y: [rnd(-40, 120), rnd(420, 860)]
+            });
+        }
+    }
+};
 
 function getOrCreatePhoneId() {
     try {
@@ -4831,6 +5056,104 @@ function initWebRTCHost() {
 
     // Start lobby room immediately in the background
     startRoom(true);
+
+    // Floor select, Bump toggle, Floor skip buttons, and Podium overlay
+    const floorSelect = document.getElementById('rtc-floor-select');
+    const pvpToggle = document.getElementById('rtc-pvp-toggle');
+    const floorPrevBtn = document.getElementById('floor-prev');
+    const floorNextBtn = document.getElementById('floor-next');
+    const floorLabel = document.getElementById('floor-label');
+    const podiumOverlay = document.getElementById('podium-overlay');
+    const podiumSubtitle = document.getElementById('podium-subtitle');
+    const podiumList = document.getElementById('podium-list');
+    const podiumPlayAgain = document.getElementById('podium-play-again');
+    const podiumLobbyBtn = document.getElementById('podium-lobby-btn');
+
+    window.updateFloorLabel = idx => {
+        if (floorLabel) floorLabel.textContent = 'F' + (idx + 1);
+        if (floorSelect) floorSelect.value = String(idx);
+    };
+
+    if (floorSelect) {
+        let opts = '';
+        for (let i = 0; i < LEVELS.length; i++) {
+            opts += `<option value="${i}">Floor ${i + 1}</option>`;
+        }
+        floorSelect.innerHTML = opts;
+        floorSelect.value = String(window.START_FLOOR_INDEX || 0);
+        floorSelect.addEventListener('change', () => {
+            window.START_FLOOR_INDEX = parseInt(floorSelect.value, 10) || 0;
+            if (window.updateFloorLabel) window.updateFloorLabel(window.START_FLOOR_INDEX);
+            if (G && G.isStarted) {
+                G.jumpToLevel(window.START_FLOOR_INDEX);
+            }
+        });
+    }
+
+    if (pvpToggle) {
+        pvpToggle.addEventListener('click', () => {
+            window.PVP_COLLISION_ENABLED = !window.PVP_COLLISION_ENABLED;
+            pvpToggle.classList.toggle('is-on', window.PVP_COLLISION_ENABLED);
+            pvpToggle.textContent = 'Bump: ' + (window.PVP_COLLISION_ENABLED ? 'ON' : 'OFF');
+        });
+    }
+
+    if (floorPrevBtn) {
+        floorPrevBtn.addEventListener('click', e => {
+            e.stopPropagation();
+            if (!G || !G.level) return;
+            const prevIdx = Math.max(0, G.level.index - 1);
+            window.START_FLOOR_INDEX = prevIdx;
+            G.jumpToLevel(prevIdx);
+        });
+    }
+    if (floorNextBtn) {
+        floorNextBtn.addEventListener('click', e => {
+            e.stopPropagation();
+            if (!G || !G.level) return;
+            const nextIdx = Math.min(LEVELS.length - 1, G.level.index + 1);
+            window.START_FLOOR_INDEX = nextIdx;
+            G.jumpToLevel(nextIdx);
+        });
+    }
+
+    window.showPodiumOverlay = () => {
+        if (!podiumOverlay || !podiumList) return;
+        const players = window.REMOTE_PLAYERS && window.REMOTE_PLAYERS.length
+            ? window.REMOTE_PLAYERS.slice().sort((a, b) => (b.score || 0) - (a.score || 0) || (a.deaths || 0) - (b.deaths || 0))
+            : [{ label: 'P1', color: '#ef4444', score: 1, deaths: 0 }];
+        const ranks = ['1ST', '2ND', '3RD', '4TH'];
+        podiumList.innerHTML = players.map((p, idx) => `
+            <div class="podium-row${idx === 0 ? ' is-first' : ''}" style="--row-color:${p.color}">
+                <span class="podium-rank">${ranks[idx] || (idx + 1)}</span>
+                <span class="podium-name">${p.label}</span>
+                <span class="podium-stats">${p.score || 0} wins · ${p.deaths || 0} deaths</span>
+            </div>
+        `).join('');
+        if (podiumSubtitle) {
+            podiumSubtitle.textContent = players.length > 1
+                ? `${players[0].label} takes the KitKat!`
+                : `Completed in ${formatTime(G ? G.timer : 0)}`;
+        }
+        podiumOverlay.classList.remove('hidden');
+    };
+
+    if (podiumPlayAgain) {
+        podiumPlayAgain.addEventListener('click', () => {
+            podiumOverlay.classList.add('hidden');
+            window.REMOTE_PLAYERS.forEach(p => { p.score = 0; p.deaths = 0; });
+            if (G) G.startAnimation();
+        });
+    }
+    if (podiumLobbyBtn) {
+        podiumLobbyBtn.addEventListener('click', () => {
+            podiumOverlay.classList.add('hidden');
+            window.REMOTE_PLAYERS.forEach(p => { p.score = 0; p.deaths = 0; p.ready = false; });
+            broadcastGameState();
+            renderPlayersUI();
+            setLobbyOpen(true);
+        });
+    }
 }
 
 function initWebRTCController() {

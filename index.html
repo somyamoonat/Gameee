@@ -14,6 +14,11 @@
 
     <!-- Floating Host Controls (Desktop / Host Mode) -->
     <div id="host-top-bar" class="host-top-bar">
+        <div id="floor-nav" class="floor-nav" title="Skip to any floor">
+            <button id="floor-prev" type="button" aria-label="Previous floor">&#9664;</button>
+            <span id="floor-label">F1</span>
+            <button id="floor-next" type="button" aria-label="Next floor">&#9654;</button>
+        </div>
         <button id="sound-toggle" class="sound-on" type="button" title="Click to mute or unmute game sound">
             <span id="sound-icon">&#128266;</span>
             <span id="sound-label">Sound On</span>
@@ -43,11 +48,32 @@
 
             <div id="rtc-players" class="rtc-players"></div>
 
+            <div class="rtc-settings-row">
+                <label class="rtc-setting">
+                    <span>Start Floor</span>
+                    <select id="rtc-floor-select"></select>
+                </label>
+                <button id="rtc-pvp-toggle" class="rtc-toggle-btn is-on" type="button">Bump: ON</button>
+            </div>
+
             <div id="rtc-warning" class="rtc-warning hidden"></div>
 
             <div class="rtc-actions rtc-actions-center">
                 <button id="rtc-start-btn" class="rtc-primary hidden" type="button">Start Game</button>
                 <button id="rtc-disconnect-btn" class="rtc-danger hidden" type="button">Disconnect All</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Win Podium Overlay (Desktop / Host Mode) -->
+    <div id="podium-overlay" class="rtc-modal hidden" role="dialog" aria-modal="true">
+        <div class="rtc-card podium-card">
+            <h2 class="podium-title">KITKAT STOLEN!</h2>
+            <p id="podium-subtitle" class="rtc-subtitle">Final Standings</p>
+            <div id="podium-list" class="podium-list"></div>
+            <div class="rtc-actions rtc-actions-center">
+                <button id="podium-play-again" class="rtc-primary" type="button">Play Again</button>
+                <button id="podium-lobby-btn" type="button">Back to Lobby</button>
             </div>
         </div>
     </div>
