@@ -55,34 +55,50 @@
             <div class="ctrl-status">
                 <span class="rtc-dot" id="ctrl-dot"></span>
                 <span id="ctrl-status-text">Connecting...</span>
-                <span id="ctrl-ping" class="rtc-ping"></span>
+                <span id="ctrl-ping" class="ctrl-ping"></span>
             </div>
+            <div class="ctrl-brand">NINJA PAD</div>
             <div class="ctrl-meta-btns">
-                <button id="ctrl-retry" class="ctrl-mini" type="button">RETRY (R)</button>
-                <button id="ctrl-diff" class="ctrl-mini" type="button">DIFF (K)</button>
-                <button id="ctrl-esc" class="ctrl-mini" type="button">ESC</button>
+                <button id="ctrl-retry" class="ctrl-mini" type="button">RETRY</button>
+                <button id="ctrl-diff" class="ctrl-mini" type="button">DIFF</button>
+                <button id="ctrl-esc" class="ctrl-mini" type="button">MENU</button>
             </div>
         </header>
 
         <main class="ctrl-pad-area">
-            <div id="ctrl-dpad" class="ctrl-dpad" aria-label="Movement pad">
-                <div id="ctrl-left" class="ctrl-btn ctrl-dir">
-                    <span class="ctrl-arrow">&#9664;</span>
-                    <span class="ctrl-lbl">LEFT</span>
+            <section class="ctrl-deck ctrl-deck-left">
+                <div id="ctrl-dpad" class="ctrl-dpad" aria-label="Movement pad">
+                    <div id="ctrl-left" class="ctrl-btn ctrl-dir">
+                        <svg class="ctrl-icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="square" stroke-linejoin="miter"/>
+                        </svg>
+                        <span class="ctrl-lbl">LEFT</span>
+                    </div>
+                    <div id="ctrl-right" class="ctrl-btn ctrl-dir">
+                        <svg class="ctrl-icon" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="square" stroke-linejoin="miter"/>
+                        </svg>
+                        <span class="ctrl-lbl">RIGHT</span>
+                    </div>
                 </div>
-                <div id="ctrl-right" class="ctrl-btn ctrl-dir">
-                    <span class="ctrl-arrow">&#9654;</span>
-                    <span class="ctrl-lbl">RIGHT</span>
-                </div>
+            </section>
+
+            <div class="ctrl-spine" aria-hidden="true">
+                <span class="ctrl-grip"></span>
+                <span class="ctrl-grip"></span>
+                <span class="ctrl-grip"></span>
             </div>
 
-            <div id="ctrl-jump-zone" class="ctrl-jump-zone">
-                <div id="ctrl-jump" class="ctrl-btn ctrl-jump" aria-label="Jump button">
-                    <span class="ctrl-arrow">&#9650;</span>
-                    <span class="ctrl-lbl">JUMP</span>
-                    <span class="ctrl-sub">HOLD HIGHER</span>
+            <section class="ctrl-deck ctrl-deck-right">
+                <div id="ctrl-jump-zone" class="ctrl-jump-zone">
+                    <div id="ctrl-jump" class="ctrl-btn ctrl-jump" aria-label="Jump button">
+                        <svg class="ctrl-icon ctrl-icon-jump" viewBox="0 0 24 24" aria-hidden="true">
+                            <path d="M5 14l7-7 7 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="square" stroke-linejoin="miter"/>
+                        </svg>
+                        <span class="ctrl-lbl">JUMP</span>
+                    </div>
                 </div>
-            </div>
+            </section>
         </main>
 
         <div id="ctrl-overlay" class="ctrl-overlay hidden">
