@@ -1150,6 +1150,8 @@ class Player {
         this.level = level;
         this.x = x;
         this.y = y;
+        this.spawnX = x;
+        this.spawnY = y;
         this.meta = meta || null;
         this.previous = {};
 
@@ -1218,7 +1220,17 @@ class Player {
             if (this.respawnTimer <= 0 && !this.level.ended) {
                 this.alive = true;
                 this.invulnTimer = 1.2;
+                this.x = this.spawnX;
+                this.y = this.spawnY;
                 this.vX = this.vY = 0;
+                this.jumpHoldTime = 0;
+                this.jumpReleased = true;
+                this.jumpPeakTime = 0;
+                this.stickingToWallX = 0;
+                this.sticksToWall = 0;
+                this.lastLanded = {'x': this.spawnX, 'y': this.spawnY};
+                this.lastWallStick = {'x': 0, 'y': 0, 'direction': 0};
+                this.bandanaTrail = [];
                 this.spawn();
             }
             return;
