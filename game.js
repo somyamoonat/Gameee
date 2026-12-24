@@ -3907,9 +3907,13 @@ tweet = message => {
 };
 
 
-// --- WebRTC + QR Code Phone Controller ---
+// --- Phone Controller Transport (Instant TLS WebSocket / MQTT Relay + QR Code) ---
 const URL_PARAMS = new URLSearchParams(location.search);
 const IS_CONTROLLER_MODE = URL_PARAMS.get('mode') === 'controller' && !!URL_PARAMS.get('peer');
+const RELAY_BROKERS = [
+    'wss://broker.emqx.io:8084/mqtt',
+    'wss://broker.hivemq.com:8884/mqtt'
+];
 
 function makeRoomCode() {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -3953,15 +3957,19 @@ function initWebRTCHost() {
 
     if (!fab || !modal) return;
 
-    let peer = null;
-    let activeConn = null;
+    let client = null;
     let roomCode = '';
     let customBaseUrl = '';
+    let phoneConnected = false;
+    let lastSeenAt = 0;
+    let watchdogTimer = null;
+    let brokerIndex = 0;
+
+    function topicCtrl() { return 'nve-game/' + roomCode + '/ctrl'; }
+    function topicHost() { return 'nve-game/' + roomCode + '/host'; }
 
     function getBaseUrl() {
-        if (customBaseUrl) {
-            return customBaseUrl;
-        }
+        if (customBaseUrl) return customBaseUrl;
         return location.origin + location.pathname;
     }
 
@@ -3969,10 +3977,10 @@ function initWebRTCHost() {
         const base = getBaseUrl();
         if (location.protocol === 'file:' && !customBaseUrl) {
             warningEl.classList.remove('hidden');
-            warningEl.textContent = 'Opened via file:// — a phone cannot scan a local file path. Serve this folder over HTTP (e.g. python3 -m http.server 8000) and open via your computer\'s LAN IP, or paste that URL below.';
+            warningEl.textContent = 'Opened via file:// — a phone cannot scan a local file path. Open this over your deployed HTTPS URL or LAN IP.';
         } else if (/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(base)) {
             warningEl.classList.remove('hidden');
-            warningEl.textContent = 'Currently using localhost — replace it below with your computer\'s Wi-Fi/LAN IP (e.g. http://192.168.x.x:8000/index.html) so your phone can reach it.';
+            warningEl.textContent = 'Currently using localhost — replace it below with your LAN IP or deployed HTTPS URL so your phone can reach it.';
         } else {
             warningEl.classList.add('hidden');
         }
@@ -3981,7 +3989,7 @@ function initWebRTCHost() {
     function buildControllerUrl() {
         const base = getBaseUrl();
         const sep = base.includes('?') ? '&' : '?';
-        return `${base}${sep}mode=controller&peer=${encodeURIComponent('nve-' + roomCode)}`;
+        return `${base}${sep}mode=controller&peer=${encodeURIComponent(roomCode)}`;
     }
 
     function renderQR() {
@@ -4004,6 +4012,7 @@ function initWebRTCHost() {
     }
 
     function setHostStatus(state, text, connected) {
+        phoneConnected = !!connected;
         window.IS_PHONE_CONNECTED = !!connected;
         setDotState(fabDot, state);
         setDotState(statusDot, state);
@@ -4015,138 +4024,131 @@ function initWebRTCHost() {
         }
     }
 
-    function startPeer() {
-        if (activeConn) {
-            try { activeConn.close(); } catch (e) {}
-            activeConn = null;
+    function publishHost(payload) {
+        if (client && client.connected) {
+            client.publish(topicHost(), JSON.stringify(payload), { qos: 0 });
         }
-        if (peer) {
-            try { peer.destroy(); } catch (e) {}
-            peer = null;
+    }
+
+    function disconnectPhone(msg, reopenModal) {
+        clearRemoteInputs();
+        setHostStatus('waiting', msg || 'Phone disconnected. Scan QR to reconnect.', false);
+        if (reopenModal) {
+            modal.classList.remove('hidden');
+        }
+    }
+
+    function startRoom(newCode) {
+        if (watchdogTimer) clearInterval(watchdogTimer);
+        if (client) {
+            try { client.end(true); } catch (e) {}
+            client = null;
         }
         clearRemoteInputs();
+        phoneConnected = false;
 
-        roomCode = makeRoomCode();
+        if (newCode || !roomCode) {
+            roomCode = makeRoomCode();
+        }
         roomCodeEl.textContent = roomCode;
         renderQR();
 
-        if (typeof Peer === 'undefined') {
-            setHostStatus('error', 'PeerJS failed to load (check internet)', false);
+        if (typeof mqtt === 'undefined') {
+            setHostStatus('error', 'Relay library failed to load (check internet)', false);
             return;
         }
 
-        setHostStatus('waiting', 'Starting WebRTC signaling...', false);
+        const brokerUrl = RELAY_BROKERS[brokerIndex % RELAY_BROKERS.length];
+        setHostStatus('waiting', 'Connecting to relay...', false);
 
-        peer = new Peer('nve-' + roomCode, {
-            debug: 0,
-            config: {
-                iceServers: [
-                    { urls: 'stun:stun.l.google.com:19302' },
-                    { urls: 'stun:stun1.l.google.com:19302' },
-                    {
-                        urls: 'turn:openrelay.metered.ca:80',
-                        username: 'openrelayproject',
-                        credential: 'openrelayproject'
-                    },
-                    {
-                        urls: 'turn:openrelay.metered.ca:443',
-                        username: 'openrelayproject',
-                        credential: 'openrelayproject'
-                    },
-                    {
-                        urls: 'turn:openrelay.metered.ca:443?transport=tcp',
-                        username: 'openrelayproject',
-                        credential: 'openrelayproject'
-                    },
-                    {
-                        urls: 'turns:openrelay.metered.ca:443?transport=tcp',
-                        username: 'openrelayproject',
-                        credential: 'openrelayproject'
-                    }
-                ]
-            }
+        client = mqtt.connect(brokerUrl, {
+            clientId: 'nve-host-' + roomCode + '-' + Math.random().toString(16).slice(2, 6),
+            clean: true,
+            reconnectPeriod: 2000,
+            connectTimeout: 8000
         });
 
-        peer.on('open', () => {
-            setHostStatus('waiting', 'Waiting for phone to scan QR...', false);
-        });
-
-        peer.on('connection', conn => {
-            // Only keep the most recent controller connection
-            if (activeConn && activeConn !== conn) {
-                try { activeConn.close(); } catch (e) {}
-            }
-            activeConn = conn;
-            clearRemoteInputs();
-            setHostStatus('waiting', 'Phone found — linking WebRTC...', false);
-
-            conn.on('iceStateChanged', iceState => {
-                if (activeConn === conn && !conn.open) {
-                    setHostStatus('waiting', 'Linking WebRTC (ICE: ' + iceState + ')...', false);
+        client.on('connect', () => {
+            client.subscribe(topicCtrl(), { qos: 0 }, err => {
+                if (err) {
+                    setHostStatus('error', 'Failed to open room', false);
+                    return;
                 }
+                setHostStatus('waiting', 'Waiting for phone to scan QR...', false);
             });
+        });
 
-            conn.on('open', () => {
-                setHostStatus('connected', 'Phone connected via WebRTC!', true);
+        client.on('message', (_topic, buf) => {
+            let msg;
+            try { msg = JSON.parse(buf.toString()); } catch (e) { return; }
+            if (!msg || typeof msg !== 'object') return;
+
+            lastSeenAt = Date.now();
+
+            if (msg.type === 'hello') {
+                setHostStatus('connected', 'Phone connected!', true);
                 modal.classList.add('hidden');
-            });
-
-            conn.on('data', msg => {
-                if (!msg || typeof msg !== 'object') return;
-                if (msg.type === 'ping') {
-                    conn.send({ type: 'pong', t: msg.t });
-                    if (typeof msg.rtt === 'number') {
-                        pingEl.textContent = `${msg.rtt} ms`;
-                        pingEl.classList.remove('hidden');
-                    }
-                    return;
+                publishHost({ type: 'welcome' });
+                return;
+            }
+            if (msg.type === 'bye') {
+                disconnectPhone('Phone disconnected. Scan QR to reconnect.', true);
+                return;
+            }
+            if (msg.type === 'ping') {
+                if (!phoneConnected) {
+                    setHostStatus('connected', 'Phone connected!', true);
+                    modal.classList.add('hidden');
                 }
-                if (msg.type === 'state') {
-                    remoteDown.left = !!msg.left;
-                    remoteDown.right = !!msg.right;
-                    remoteDown.jump = !!msg.jump;
-                    return;
+                publishHost({ type: 'pong', t: msg.t });
+                if (typeof msg.rtt === 'number') {
+                    pingEl.textContent = `${msg.rtt} ms`;
+                    pingEl.classList.remove('hidden');
                 }
-                if (msg.type === 'action') {
-                    if (msg.key === 'retry') {
-                        remoteDown.retry = true;
-                        setTimeout(() => { remoteDown.retry = false; }, 120);
-                    } else if (msg.key === 'difficulty' && G) {
-                        G.changeDifficulty();
-                        beepSound();
-                    } else if (msg.key === 'exit' && G && G.isStarted && G.timerActive) {
-                        G.mainMenu();
-                    }
+                return;
+            }
+            if (msg.type === 'state') {
+                if (!phoneConnected) {
+                    setHostStatus('connected', 'Phone connected!', true);
+                    modal.classList.add('hidden');
                 }
-            });
-
-            conn.on('close', () => {
-                if (activeConn === conn) {
-                    activeConn = null;
-                    clearRemoteInputs();
-                    setHostStatus('waiting', 'Phone disconnected. Scan QR to reconnect.', false);
-                    modal.classList.remove('hidden');
+                remoteDown.left = !!msg.left;
+                remoteDown.right = !!msg.right;
+                remoteDown.jump = !!msg.jump;
+                return;
+            }
+            if (msg.type === 'action') {
+                if (msg.key === 'retry') {
+                    remoteDown.retry = true;
+                    setTimeout(() => { remoteDown.retry = false; }, 120);
+                } else if (msg.key === 'difficulty' && G) {
+                    G.changeDifficulty();
+                    beepSound();
+                } else if (msg.key === 'exit' && G && G.isStarted && G.timerActive) {
+                    G.mainMenu();
                 }
-            });
-
-            conn.on('error', () => {
-                if (activeConn === conn) {
-                    clearRemoteInputs();
-                    setHostStatus('error', 'WebRTC connection error', false);
-                }
-            });
+            }
         });
 
-        peer.on('error', err => {
-            setHostStatus('error', 'Signaling error: ' + (err && err.type ? err.type : 'unknown'), false);
+        client.on('error', () => {
+            brokerIndex++;
+            setHostStatus('error', 'Relay error — retrying...', false);
         });
+
+        watchdogTimer = setInterval(() => {
+            if (phoneConnected && Date.now() - lastSeenAt > 10000) {
+                disconnectPhone('Phone timed out. Scan QR to reconnect.', true);
+            }
+        }, 2000);
     }
+
+    window.addEventListener('beforeunload', () => {
+        if (phoneConnected) publishHost({ type: 'bye' });
+    });
 
     fab.addEventListener('click', () => {
         modal.classList.remove('hidden');
-        if (!peer || peer.destroyed) {
-            startPeer();
-        }
+        if (!client) startRoom(true);
     });
 
     closeBtn.addEventListener('click', () => {
@@ -4154,9 +4156,7 @@ function initWebRTCHost() {
     });
 
     modal.addEventListener('click', e => {
-        if (e.target === modal) {
-            modal.classList.add('hidden');
-        }
+        if (e.target === modal) modal.classList.add('hidden');
     });
 
     copyBtn.addEventListener('click', () => {
@@ -4178,21 +4178,17 @@ function initWebRTCHost() {
     });
 
     disconnectBtn.addEventListener('click', () => {
-        if (activeConn) {
-            try { activeConn.close(); } catch (e) {}
-            activeConn = null;
-        }
-        clearRemoteInputs();
-        setHostStatus('waiting', 'Disconnected. Ready to pair again.', false);
+        publishHost({ type: 'bye' });
+        disconnectPhone('Disconnected. Scan QR to pair again.', false);
     });
 
     regenerateBtn.addEventListener('click', () => {
-        startPeer();
+        startRoom(true);
     });
 
     // Auto-open QR modal immediately on host load so players scan right away
     modal.classList.remove('hidden');
-    startPeer();
+    startRoom(true);
 }
 
 function initWebRTCController() {
@@ -4221,11 +4217,17 @@ function initWebRTCController() {
     if (modal) modal.classList.add('hidden');
     if (ui) ui.classList.remove('hidden');
 
-    const targetPeerId = URL_PARAMS.get('peer');
-    let peer = null;
-    let conn = null;
+    // Support both bare room code ("5AVT5J") and legacy "nve-5AVT5J" links
+    const roomCode = (URL_PARAMS.get('peer') || '').replace(/^nve-/i, '');
+    const topicCtrl = 'nve-game/' + roomCode + '/ctrl';
+    const topicHost = 'nve-game/' + roomCode + '/host';
+
+    let client = null;
+    let connectedToHost = false;
+    let helloTimer = null;
     let pingTimer = null;
     let lastRtt = null;
+    let brokerIndex = 0;
 
     const state = { left: false, right: false, jump: false };
 
@@ -4235,20 +4237,22 @@ function initWebRTCController() {
         }
     }
 
+    function publishCtrl(payload) {
+        if (client && client.connected) {
+            client.publish(topicCtrl, JSON.stringify(payload), { qos: 0 });
+        }
+    }
+
     function sendState() {
         leftBtn.classList.toggle('active', state.left);
         rightBtn.classList.toggle('active', state.right);
         jumpBtn.classList.toggle('active', state.jump);
-        if (conn && conn.open) {
-            conn.send({ type: 'state', left: state.left, right: state.right, jump: state.jump });
-        }
+        publishCtrl({ type: 'state', left: state.left, right: state.right, jump: state.jump });
     }
 
     function sendAction(key) {
         vibrate(20);
-        if (conn && conn.open) {
-            conn.send({ type: 'action', key });
-        }
+        publishCtrl({ type: 'action', key });
     }
 
     function updateDpadFromTouches(e) {
@@ -4290,35 +4294,13 @@ function initWebRTCController() {
     dpadEl.addEventListener('touchend', updateDpadFromTouches, { passive: false });
     dpadEl.addEventListener('touchcancel', updateDpadFromTouches, { passive: false });
 
-    // Pointer fallback for testing controller mode on desktop
-    leftBtn.addEventListener('pointerdown', e => {
-        if (e.pointerType === 'touch') return;
-        state.left = true;
-        sendState();
-    });
-    leftBtn.addEventListener('pointerup', e => {
-        if (e.pointerType === 'touch') return;
-        state.left = false;
-        sendState();
-    });
-    leftBtn.addEventListener('pointerleave', e => {
-        if (e.pointerType === 'touch') return;
-        if (state.left) { state.left = false; sendState(); }
-    });
-    rightBtn.addEventListener('pointerdown', e => {
-        if (e.pointerType === 'touch') return;
-        state.right = true;
-        sendState();
-    });
-    rightBtn.addEventListener('pointerup', e => {
-        if (e.pointerType === 'touch') return;
-        state.right = false;
-        sendState();
-    });
-    rightBtn.addEventListener('pointerleave', e => {
-        if (e.pointerType === 'touch') return;
-        if (state.right) { state.right = false; sendState(); }
-    });
+    // Pointer fallback for desktop testing
+    leftBtn.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch') { state.left = true; sendState(); } });
+    leftBtn.addEventListener('pointerup', e => { if (e.pointerType !== 'touch') { state.left = false; sendState(); } });
+    leftBtn.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch' && state.left) { state.left = false; sendState(); } });
+    rightBtn.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch') { state.right = true; sendState(); } });
+    rightBtn.addEventListener('pointerup', e => { if (e.pointerType !== 'touch') { state.right = false; sendState(); } });
+    rightBtn.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch' && state.right) { state.right = false; sendState(); } });
 
     jumpZone.addEventListener('touchstart', e => { e.preventDefault(); setJump(true); }, { passive: false });
     jumpZone.addEventListener('touchend', e => { e.preventDefault(); setJump(false); }, { passive: false });
@@ -4338,110 +4320,81 @@ function initWebRTCController() {
         if (msg) overlayMsg.textContent = msg;
     }
 
+    function stopTimers() {
+        if (helloTimer) { clearInterval(helloTimer); helloTimer = null; }
+        if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+    }
+
     function connect() {
-        if (pingTimer) clearInterval(pingTimer);
-        if (conn) { try { conn.close(); } catch (e) {} }
-        if (peer) { try { peer.destroy(); } catch (e) {} }
+        stopTimers();
+        connectedToHost = false;
+        if (client) { try { client.end(true); } catch (e) {} }
         state.left = state.right = state.jump = false;
         sendState();
 
-        if (typeof Peer === 'undefined') {
-            setCtrlStatus('error', 'PeerJS unavailable', true, 'Could not load WebRTC library (check internet connection).');
+        if (typeof mqtt === 'undefined') {
+            setCtrlStatus('error', 'Library error', true, 'Could not load relay library (check internet connection).');
             return;
         }
 
-        setCtrlStatus('waiting', 'Joining signaling...', false);
+        const brokerUrl = RELAY_BROKERS[brokerIndex % RELAY_BROKERS.length];
+        setCtrlStatus('waiting', 'Connecting...', false);
 
-        let connectTimeout = null;
-        const clearConnectTimeout = () => {
-            if (connectTimeout) {
-                clearTimeout(connectTimeout);
-                connectTimeout = null;
-            }
-        };
-
-        peer = new Peer({
-            debug: 0,
-            config: {
-                iceServers: [
-                    { urls: 'stun:stun.l.google.com:19302' },
-                    { urls: 'stun:stun1.l.google.com:19302' },
-                    {
-                        urls: 'turn:openrelay.metered.ca:80',
-                        username: 'openrelayproject',
-                        credential: 'openrelayproject'
-                    },
-                    {
-                        urls: 'turn:openrelay.metered.ca:443',
-                        username: 'openrelayproject',
-                        credential: 'openrelayproject'
-                    },
-                    {
-                        urls: 'turn:openrelay.metered.ca:443?transport=tcp',
-                        username: 'openrelayproject',
-                        credential: 'openrelayproject'
-                    },
-                    {
-                        urls: 'turns:openrelay.metered.ca:443?transport=tcp',
-                        username: 'openrelayproject',
-                        credential: 'openrelayproject'
-                    }
-                ]
-            }
+        client = mqtt.connect(brokerUrl, {
+            clientId: 'nve-phone-' + roomCode + '-' + Math.random().toString(16).slice(2, 6),
+            clean: true,
+            reconnectPeriod: 2000,
+            connectTimeout: 8000
         });
 
-        peer.on('open', () => {
-            setCtrlStatus('waiting', 'Linking to game...', false);
-            conn = peer.connect(targetPeerId, { reliable: true });
-
-            connectTimeout = setTimeout(() => {
-                if (!conn || !conn.open) {
-                    setCtrlStatus('error', 'Timed out', true, 'WebRTC handshake timed out. Check Wi-Fi/firewall or tap Reconnect.');
-                }
-            }, 12000);
-
-            conn.on('iceStateChanged', iceState => {
-                if (!conn.open) {
-                    setCtrlStatus('waiting', 'ICE: ' + iceState + '...', false);
-                }
-            });
-
-            conn.on('open', () => {
-                clearConnectTimeout();
-                setCtrlStatus('connected', 'Connected', false);
-                sendState();
-                pingTimer = setInterval(() => {
-                    if (conn && conn.open) {
-                        conn.send({ type: 'ping', t: performance.now(), rtt: lastRtt });
-                    }
-                }, 2000);
-            });
-
-            conn.on('data', msg => {
-                if (msg && msg.type === 'pong' && typeof msg.t === 'number') {
-                    lastRtt = Math.round(performance.now() - msg.t);
-                    pingEl.textContent = `${lastRtt} ms`;
-                }
-            });
-
-            conn.on('close', () => {
-                clearConnectTimeout();
-                if (pingTimer) clearInterval(pingTimer);
-                setCtrlStatus('error', 'Disconnected', true, 'Connection to game closed.');
-            });
-
-            conn.on('error', err => {
-                clearConnectTimeout();
-                if (pingTimer) clearInterval(pingTimer);
-                setCtrlStatus('error', 'Error', true, 'WebRTC error: ' + (err && err.type ? err.type : 'failed'));
+        client.on('connect', () => {
+            client.subscribe(topicHost, { qos: 0 }, () => {
+                setCtrlStatus('waiting', 'Pairing with game...', false);
+                publishCtrl({ type: 'hello' });
+                helloTimer = setInterval(() => {
+                    if (!connectedToHost) publishCtrl({ type: 'hello' });
+                }, 1000);
             });
         });
 
-        peer.on('error', err => {
-            clearConnectTimeout();
-            setCtrlStatus('error', 'Error', true, 'Could not reach room (' + (err && err.type ? err.type : 'unknown') + ').');
+        client.on('message', (_topic, buf) => {
+            let msg;
+            try { msg = JSON.parse(buf.toString()); } catch (e) { return; }
+            if (!msg || typeof msg !== 'object') return;
+
+            if (msg.type === 'welcome') {
+                if (!connectedToHost) {
+                    connectedToHost = true;
+                    if (helloTimer) { clearInterval(helloTimer); helloTimer = null; }
+                    setCtrlStatus('connected', 'Connected', false);
+                    sendState();
+                    pingTimer = setInterval(() => {
+                        publishCtrl({ type: 'ping', t: performance.now(), rtt: lastRtt });
+                    }, 2000);
+                }
+                return;
+            }
+            if (msg.type === 'pong' && typeof msg.t === 'number') {
+                lastRtt = Math.round(performance.now() - msg.t);
+                pingEl.textContent = `${lastRtt} ms`;
+                return;
+            }
+            if (msg.type === 'bye') {
+                stopTimers();
+                connectedToHost = false;
+                setCtrlStatus('error', 'Disconnected', true, 'Game closed or disconnected.');
+            }
+        });
+
+        client.on('error', () => {
+            brokerIndex++;
+            setCtrlStatus('error', 'Retrying...', false);
         });
     }
+
+    window.addEventListener('beforeunload', () => {
+        if (connectedToHost) publishCtrl({ type: 'bye' });
+    });
 
     reconnectBtn.addEventListener('click', connect);
     connect();
