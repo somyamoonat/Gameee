@@ -4087,7 +4087,7 @@ function initWebRTCHost() {
 
     function renderQR() {
         const url = buildControllerUrl();
-        urlInput.value = url;
+        if (urlInput) urlInput.value = url;
         updateWarning();
         qrEl.innerHTML = '';
         if (typeof QRCode === 'undefined') {
@@ -4143,7 +4143,7 @@ function initWebRTCHost() {
         if (newCode || !roomCode) {
             roomCode = makeRoomCode();
         }
-        roomCodeEl.textContent = roomCode;
+        if (roomCodeEl) roomCodeEl.textContent = roomCode;
         renderQR();
 
         if (typeof mqtt === 'undefined') {
@@ -4252,7 +4252,8 @@ function initWebRTCHost() {
         if (e.target === modal) modal.classList.add('hidden');
     });
 
-    copyBtn.addEventListener('click', () => {
+    if (copyBtn) copyBtn.addEventListener('click', () => {
+        if (!urlInput) return;
         const url = urlInput.value;
         if (navigator.clipboard && navigator.clipboard.writeText) {
             navigator.clipboard.writeText(url).then(() => {
@@ -4265,17 +4266,18 @@ function initWebRTCHost() {
         }
     });
 
-    applyHostBtn.addEventListener('click', () => {
+    if (applyHostBtn) applyHostBtn.addEventListener('click', () => {
+        if (!hostInput) return;
         customBaseUrl = hostInput.value.trim();
         renderQR();
     });
 
-    disconnectBtn.addEventListener('click', () => {
+    if (disconnectBtn) disconnectBtn.addEventListener('click', () => {
         publishHost({ type: 'bye' });
         disconnectPhone('Disconnected. Scan QR to pair again.', false);
     });
 
-    regenerateBtn.addEventListener('click', () => {
+    if (regenerateBtn) regenerateBtn.addEventListener('click', () => {
         startRoom(true);
     });
 

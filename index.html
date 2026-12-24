@@ -29,7 +29,7 @@
         <div class="rtc-card">
             <button id="rtc-close" class="rtc-close" type="button" aria-label="Close">&times;</button>
             <h2 id="rtc-title">PHONE CONTROLLER</h2>
-            <p class="rtc-subtitle">Scan with your phone camera to control the ninja over WebRTC</p>
+            <p class="rtc-subtitle">Scan with your phone camera to control the ninja</p>
 
             <div class="rtc-status-row">
                 <span class="rtc-dot" id="rtc-status-dot"></span>
@@ -43,29 +43,8 @@
 
             <div id="rtc-warning" class="rtc-warning hidden"></div>
 
-            <details class="rtc-advanced">
-                <summary>Link &amp; Manual URL Options</summary>
-                <div class="rtc-field">
-                    <label for="rtc-url-input">Controller URL</label>
-                    <div class="rtc-url-row">
-                        <input id="rtc-url-input" type="text" readonly>
-                        <button id="rtc-copy-btn" type="button">Copy</button>
-                    </div>
-                </div>
-
-                <div class="rtc-field">
-                    <label for="rtc-host-input">Override LAN / Public Base URL (optional)</label>
-                    <div class="rtc-url-row">
-                        <input id="rtc-host-input" type="text" placeholder="e.g. http://192.168.1.50:8000/index.html">
-                        <button id="rtc-apply-host" type="button">Update QR</button>
-                    </div>
-                </div>
-            </details>
-
-            <div class="rtc-actions">
-                <span class="rtc-room-badge">Room: <strong id="rtc-room-code">------</strong></span>
+            <div class="rtc-actions rtc-actions-center">
                 <button id="rtc-disconnect-btn" class="rtc-danger hidden" type="button">Disconnect</button>
-                <button id="rtc-regenerate-btn" type="button">New Code</button>
             </div>
         </div>
     </div>
