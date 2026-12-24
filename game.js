@@ -616,21 +616,54 @@ UNPADDED_DESK = createCanvas(CELL_SIZE * 1.1, CELL_SIZE * 0.5, (c, can) => {
     c.fr(can.width - 4, 4, -can.width / 4, can.height / 3);
 });
 
-COMPUTER = createCanvas(CELL_SIZE * 0.6, CELL_SIZE * 0.6, (c, can) => {
-    c.fs('#000');
-    c.fr(0, 0, 99, 99);
+COMPUTER = createCanvas(CELL_SIZE * 0.9, CELL_SIZE * 0.52, (c, can) => {
+    const w = can.width;
+    const h = can.height;
 
-    c.fs('#a9a9a9');
-    c.fr(2, 2, can.width - 4, can.height - 4);
+    // Crimped silver/white wrapper ends
+    c.fs('#f4f4f5');
+    c.fr(0, 2, 3, h - 4);
+    c.fr(w - 3, 2, 3, h - 4);
+    c.fs('#d4d4d8');
+    for (let y = 3; y < h - 3; y += 3) {
+        c.fr(0, y, 2, 1);
+        c.fr(w - 2, y, 2, 1);
+    }
 
-    c.fs('#4253ff');
-    c.fr(4, 4, can.width - 8, can.height - 12);
+    // Classic KitKat red wrapper body
+    c.fs('#cc1417');
+    c.fr(3, 1, w - 6, h - 2);
 
-    c.fs('#000');
-    c.fr(4, can.height - 6, can.width - 8, 2);
+    // Subtle top/bottom shading for depth
+    c.fs('#e11d21');
+    c.fr(3, 1, w - 6, 4);
+    c.fs('#8f0d10');
+    c.fr(3, h - 5, w - 6, 4);
 
-    c.fs('#a5dc40');
-    c.fr(can.width - 6, can.height - 6, 2, 2);
+    // Dark wrapper outline
+    c.strokeStyle = '#000';
+    c.lineWidth = 1.5;
+    c.strokeRect(3, 1, w - 6, h - 2);
+
+    // White tilted oval badge in the center
+    c.save();
+    c.translate(w / 2, h / 2);
+    c.rotate(-0.14);
+    c.fillStyle = '#fff';
+    c.beginPath();
+    c.ellipse(0, 0, w * 0.34, h * 0.32, 0, 0, Math.PI * 2);
+    c.fill();
+    c.strokeStyle = '#8f0d10';
+    c.lineWidth = 1;
+    c.stroke();
+
+    // Bold KitKat text
+    c.fillStyle = '#cc1417';
+    c.font = 'bold 7.5px Arial, sans-serif';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText('KitKat', 0, 0.5);
+    c.restore();
 });
 
 FRAME = padCanvas(1, 1, 0.5, createCanvas(CELL_SIZE * 0.6, CELL_SIZE * 0.8, (c, can) => {
@@ -1618,7 +1651,7 @@ class Exit {
         const row = toCellUnit(this.y);
         translate(this.x, (row + 1) * CELL_SIZE - height);
 
-        drawImage(COMPUTER, -COMPUTER.width / 2, 0);
+        drawImage(COMPUTER, -COMPUTER.width / 2, -4 + sin(G.clock * 4) * 3);
         drawImage(UNPADDED_DESK, -UNPADDED_DESK.width / 2, COMPUTER.height);
     }
 }
@@ -1957,25 +1990,25 @@ class Level {
             }
 
             let titleText = pick([
-                'SEARCHING FOR EVIL PLANS...',
-                'GET http://evil.corp/plans.pdf',
-                'GET http://localhost/evil-plans.pdf',
-                'BROWSING FILES...',
+                'CHECKING THE DESK FOR KITKAT...',
+                'LIFTING THE WRAPPER...',
+                'SNACK CHECK: FLOOR ' + (this.index + 1) + '...',
+                'RUMMAGING THROUGH DRAWERS...',
             ]);
             let subtitleText = hasNextLevel ? pick([
-                '404 NOT FOUND',
-                'FILE NOT FOUND',
-                'NOTHING HERE',
-            ]) : '200 FOUND!';
+                'EMPTY WRAPPER!',
+                'NO KITKAT HERE',
+                'ONLY CRUMBS...',
+            ]) : 'KITKAT STOLEN!';
 
             if (isMulti && winner && winner.meta) {
                 if (hasNextLevel) {
-                    titleText = winner.meta.label + ' REACHED THE EXIT!';
+                    titleText = winner.meta.label + ' CHECKED THE DESK!';
                     subtitleText = winner.meta.label + ' +1 POINT';
                 } else {
                     const sorted = window.REMOTE_PLAYERS.slice().sort((a, b) => (b.score || 0) - (a.score || 0));
                     const champ = sorted[0] || winner.meta;
-                    titleText = 'EVIL PLANS FOUND!';
+                    titleText = 'KITKAT STOLEN!';
                     subtitleText = champ.label + ' WINS (' + (champ.score || 0) + ' PTS)';
                 }
             }
@@ -3703,7 +3736,7 @@ class Game {
         setTimeout(() => {
             G.menu = new Menu(
                 'INFILTRATE THE TOWER',
-                'FIND THE EVIL PLANS'
+                'STEAL THE KITKAT'
             );
             G.menu.dim = false;
             G.menu.animateIn();
@@ -3772,7 +3805,7 @@ class Game {
         const normalTrophy = G.difficulty == NORMAL_DIFFICULTY || hardTrophy;
 
         const keyPrefix = `OS13kTrophy,GG,${document.title},Beat the game - `;
-        const value = `Find the evil plans`;
+        const value = `Steal the KitKat`;
 
         if (normalTrophy) {
             localStorage[keyPrefix + 'normal'] = value;
