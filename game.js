@@ -4361,7 +4361,8 @@ function initWebRTCController() {
     function updateDpadFromTouches(e) {
         e.preventDefault();
         const rect = dpadEl.getBoundingClientRect();
-        const midX = rect.left + rect.width / 2;
+        const isRotated = window.innerHeight > window.innerWidth;
+        const mid = isRotated ? (rect.top + rect.height / 2) : (rect.left + rect.width / 2);
         let nextLeft = false;
         let nextRight = false;
         const touches = e.touches || [];
@@ -4369,7 +4370,8 @@ function initWebRTCController() {
             const tx = touches[i].clientX;
             const ty = touches[i].clientY;
             if (tx >= rect.left - 24 && tx <= rect.right + 24 && ty >= rect.top - 24 && ty <= rect.bottom + 24) {
-                if (tx < midX) nextLeft = true;
+                const pos = isRotated ? ty : tx;
+                if (pos < mid) nextLeft = true;
                 else nextRight = true;
             }
         }
