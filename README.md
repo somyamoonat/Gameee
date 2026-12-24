@@ -41,21 +41,9 @@ A stealth-platformer party game for **1–4 players**, controlled strictly from 
 ## How to Play
 
 1. Open **[https://gameee-seven.vercel.app/](https://gameee-seven.vercel.app/)** on a laptop, desktop, or TV.
-2. Wait for the animated intro to finish, then scan the QR code with **1 to 4 phones**.
+2. Scan the QR code with **1 to 4 phones**.
 3. Each player taps **`START`** on their phone — the race begins automatically once everyone is ready.
 4. Dodge cameras and patrolling guards, grab power-ups, and be the first to reach the **KitKat** across all **20 floors**!
-
----
-
-## Run Locally
-
-Because phones cannot open `file://` or `localhost`, serve the folder over HTTP on your local network:
-
-```bash
-python3 -m http.server 8000
-```
-
-Then open `http://<YOUR_LAN_IP>:8000` on your computer and scan the QR code from phones on the same Wi-Fi.
 
 ---
 
