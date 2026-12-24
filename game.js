@@ -1185,6 +1185,8 @@ class Player {
         this.y = y;
         this.spawnX = x;
         this.spawnY = y;
+        this.safeX = x;
+        this.safeY = y;
         this.meta = meta || null;
         this.previous = {};
 
@@ -1254,18 +1256,20 @@ class Player {
             this.respawnTimer -= e;
             if (this.respawnTimer <= 0 && !this.level.ended) {
                 this.alive = true;
-                this.invulnTimer = 1.2;
+                this.invulnTimer = 1.5;
                 this.speedTimer = 0;
                 this.ghostTimer = 0;
-                this.x = this.spawnX;
-                this.y = this.spawnY;
+                const rx = this.safeX != null ? this.safeX : this.spawnX;
+                const ry = this.safeY != null ? this.safeY : this.spawnY;
+                this.x = rx;
+                this.y = ry;
                 this.vX = this.vY = 0;
                 this.jumpHoldTime = 0;
                 this.jumpReleased = true;
                 this.jumpPeakTime = 0;
                 this.stickingToWallX = 0;
                 this.sticksToWall = 0;
-                this.lastLanded = {'x': this.spawnX, 'y': this.spawnY};
+                this.lastLanded = {'x': rx, 'y': ry};
                 this.lastWallStick = {'x': 0, 'y': 0, 'direction': 0};
                 this.bandanaTrail = [];
                 this.spawn();
@@ -1528,6 +1532,11 @@ class Player {
             if (!this.previous.landed) {
                 this.dust(this.y + PLAYER_RADIUS);
                 this.jumpStartTime = -1;
+            }
+            // Remember last grounded position so multiplayer respawn happens nearby
+            if (this.alive && this.invulnTimer <= 0 && !this.level.ended) {
+                this.safeX = this.x;
+                this.safeY = this.y;
             }
         } else if (this.y > y) {
             this.dust(this.y - PLAYER_RADIUS);
