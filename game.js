@@ -211,12 +211,12 @@ canvasProto.outlinedText = function(s, x, y) {
     this.strokeText(s, x, y);
 };
 
-canvasProto.shadowedText = function(s, x, y) {
+canvasProto.shadowedText = function(s, x, y, maxWidth) {
     this.wrap(() => {
         this.fs('#000');
-        fillText(s, x, y + 5);
+        fillText(s, x, y + 5, maxWidth);
     })
-    this.fillText(s, x, y);
+    this.fillText(s, x, y, maxWidth);
 };
 
 
@@ -934,14 +934,14 @@ class Menu {
         fs('#fff');
 
         R.font = italicFont(24);
-        shadowedText(this.title, this.titlePosition, LEVEL_HEIGHT / 2 - 25);
+        shadowedText(this.title, this.titlePosition, LEVEL_HEIGHT / 2 - 25, LEVEL_WIDTH - 48);
 
         R.font = italicFont(48);
-        shadowedText(this.subtitle, this.subtitlePosition, LEVEL_HEIGHT / 2 + 25);
+        shadowedText(this.subtitle, this.subtitlePosition, LEVEL_HEIGHT / 2 + 25, LEVEL_WIDTH - 48);
 
         fs('#888');
         R.font = italicFont(16);
-        shadowedText(this.footer, LEVEL_WIDTH / 2, LEVEL_HEIGHT - 20);
+        shadowedText(this.footer, LEVEL_WIDTH / 2, LEVEL_HEIGHT - 20, LEVEL_WIDTH - 48);
     }
 
 }
@@ -1870,7 +1870,7 @@ class Level {
 
             G.menu = new Menu(
                 'YOU WERE FOUND!',
-                'TAP [RETRY] ON PHONE TO TRY AGAIN',
+                'TAP [RETRY] TO TRY AGAIN',
                 DIFFICULTY_INSTRUCTION.toUpperCase()
             );
             G.menu.animateIn();
