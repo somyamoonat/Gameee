@@ -3383,14 +3383,10 @@ function updateSoundButtonUI() {
         btn.classList.remove('sound-on');
         icon.innerHTML = '&#128263;';
         label.textContent = 'Muted';
-    } else if (GAME_SOUND_UNLOCKED) {
+    } else {
         btn.classList.add('sound-on');
         icon.innerHTML = '&#128266;';
         label.textContent = 'Sound On';
-    } else {
-        btn.classList.remove('sound-on');
-        icon.innerHTML = '&#128263;';
-        label.textContent = 'Enable Sound';
     }
 }
 
@@ -5137,7 +5133,9 @@ onload = () => {
 
     initWebRTCHost();
 
-    // Unlock Web Audio on any click/tap on the host tab (bypasses autoplay block for phone-only play)
+    // Start with sound ON by default and eagerly unlock/decode Web Audio on launch
+    GAME_SOUND_MUTED = false;
+    unlockGameAudio();
     const soundBtn = document.getElementById('sound-toggle');
     if (soundBtn) {
         soundBtn.addEventListener('click', e => {
@@ -5153,7 +5151,7 @@ onload = () => {
             }
         });
     }
-    ['pointerdown', 'click', 'keydown'].forEach(evt => {
+    ['pointerdown', 'click', 'keydown', 'touchstart'].forEach(evt => {
         window.addEventListener(evt, () => {
             if (!GAME_SOUND_UNLOCKED) unlockGameAudio();
         }, { passive: true });
