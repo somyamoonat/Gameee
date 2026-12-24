@@ -4042,6 +4042,17 @@ class Game {
         G.clock += e;
         G.shakeTitleTime -= e;
 
+        if (window.LOBBY_OPEN && G.isStarted) {
+            const jumpNow = INPUT.jump();
+            if (jumpNow && !G.lobbyJumpWasDown && (Date.now() - (window.LOBBY_OPENED_AT || 0)) > 350) {
+                if (window.closeLobbyModal) window.closeLobbyModal();
+                beepSound();
+            }
+            G.lobbyJumpWasDown = jumpNow;
+        } else {
+            G.lobbyJumpWasDown = INPUT.jump();
+        }
+
         if (INPUT.jump() && !window.LOBBY_OPEN) {
             G.startAnimation();
         }
@@ -4613,8 +4624,13 @@ function initWebRTCHost() {
 
     function setLobbyOpen(isOpen) {
         window.LOBBY_OPEN = !!isOpen;
+        if (isOpen) {
+            window.LOBBY_OPENED_AT = Date.now();
+        }
         modal.classList.toggle('hidden', !isOpen);
     }
+
+    window.closeLobbyModal = () => setLobbyOpen(false);
 
     function updateWarning() {
         const base = location.origin + location.pathname;
