@@ -4029,6 +4029,20 @@ function clearRemoteInputs() {
     remoteDown.retry = false;
 }
 
+const RTC_ICE_CONFIG = {
+    iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun.cloudflare.com:3478' }
+    ]
+};
+
+function applyStateMask(mask) {
+    remoteDown.left = !!(mask & 1);
+    remoteDown.right = !!(mask & 2);
+    remoteDown.jump = !!(mask & 4);
+}
+
 function initWebRTCHost() {
     const fab = document.getElementById('rtc-fab');
     const fabDot = document.getElementById('rtc-fab-dot');
@@ -4057,6 +4071,70 @@ function initWebRTCHost() {
     let lastSeenAt = 0;
     let watchdogTimer = null;
     let brokerIndex = 0;
+    let pc = null;
+    let dc = null;
+    let p2pOpen = false;
+
+    function closeP2P() {
+        p2pOpen = false;
+        if (dc) { try { dc.close(); } catch (e) {} dc = null; }
+        if (pc) { try { pc.close(); } catch (e) {} pc = null; }
+    }
+
+    function startP2POffer() {
+        if (typeof RTCPeerConnection === 'undefined') return;
+        closeP2P();
+        try {
+            pc = new RTCPeerConnection(RTC_ICE_CONFIG);
+            dc = pc.createDataChannel('ctrl', { ordered: false, maxRetransmits: 0 });
+            dc.binaryType = 'arraybuffer';
+
+            dc.onopen = () => {
+                p2pOpen = true;
+                setHostStatus('connected', 'Phone connected (Direct P2P)!', true);
+            };
+            dc.onclose = () => {
+                p2pOpen = false;
+            };
+            dc.onmessage = ev => {
+                lastSeenAt = Date.now();
+                if (ev.data instanceof ArrayBuffer) {
+                    const view = new Uint8Array(ev.data);
+                    if (view.length === 1) {
+                        applyStateMask(view[0]);
+                    }
+                    return;
+                }
+                if (typeof ev.data === 'string') {
+                    if (ev.data.startsWith('p:')) {
+                        try { dc.send('q:' + ev.data.slice(2)); } catch (e) {}
+                    } else if (ev.data.startsWith('r:')) {
+                        pingEl.textContent = 'P2P ' + ev.data.slice(2) + ' ms';
+                        pingEl.classList.remove('hidden');
+                    }
+                }
+            };
+
+            pc.onicecandidate = ev => {
+                if (ev.candidate) {
+                    publishHost({ type: 'rtc-ice', candidate: ev.candidate });
+                }
+            };
+            pc.onconnectionstatechange = () => {
+                if (pc && (pc.connectionState === 'failed' || pc.connectionState === 'closed')) {
+                    p2pOpen = false;
+                }
+            };
+
+            pc.createOffer().then(offer => pc.setLocalDescription(offer)).then(() => {
+                if (pc && pc.localDescription) {
+                    publishHost({ type: 'rtc-offer', sdp: pc.localDescription });
+                }
+            }).catch(() => {});
+        } catch (e) {
+            closeP2P();
+        }
+    }
 
     function topicCtrl() { return 'nve-game/' + roomCode + '/ctrl'; }
     function topicHost() { return 'nve-game/' + roomCode + '/host'; }
@@ -4124,6 +4202,7 @@ function initWebRTCHost() {
     }
 
     function disconnectPhone(msg, reopenModal) {
+        closeP2P();
         clearRemoteInputs();
         setHostStatus('waiting', msg || 'Phone disconnected. Scan QR to reconnect.', false);
         if (reopenModal) {
@@ -4132,6 +4211,7 @@ function initWebRTCHost() {
     }
 
     function startRoom(newCode) {
+        closeP2P();
         if (watchdogTimer) clearInterval(watchdogTimer);
         if (client) {
             try { client.end(true); } catch (e) {}
@@ -4172,16 +4252,38 @@ function initWebRTCHost() {
         });
 
         client.on('message', (_topic, buf) => {
-            let msg;
-            try { msg = JSON.parse(buf.toString()); } catch (e) { return; }
-            if (!msg || typeof msg !== 'object') return;
-
+            const raw = buf.toString();
             lastSeenAt = Date.now();
+
+            // Ultra-compact bitmask state packet ("s:5")
+            if (raw.length >= 3 && raw[0] === 's' && raw[1] === ':') {
+                if (!phoneConnected) {
+                    setHostStatus('connected', 'Phone connected!', true);
+                    modal.classList.add('hidden');
+                }
+                if (!p2pOpen) {
+                    applyStateMask(parseInt(raw.slice(2), 10) || 0);
+                }
+                return;
+            }
+
+            let msg;
+            try { msg = JSON.parse(raw); } catch (e) { return; }
+            if (!msg || typeof msg !== 'object') return;
 
             if (msg.type === 'hello') {
                 setHostStatus('connected', 'Phone connected!', true);
                 modal.classList.add('hidden');
                 publishHost({ type: 'welcome' });
+                startP2POffer();
+                return;
+            }
+            if (msg.type === 'rtc-answer' && pc && msg.sdp) {
+                pc.setRemoteDescription(new RTCSessionDescription(msg.sdp)).catch(() => {});
+                return;
+            }
+            if (msg.type === 'rtc-ice' && pc && msg.candidate) {
+                pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
                 return;
             }
             if (msg.type === 'bye') {
@@ -4194,8 +4296,8 @@ function initWebRTCHost() {
                     modal.classList.add('hidden');
                 }
                 publishHost({ type: 'pong', t: msg.t });
-                if (typeof msg.rtt === 'number') {
-                    pingEl.textContent = `${msg.rtt} ms`;
+                if (!p2pOpen && typeof msg.rtt === 'number') {
+                    pingEl.textContent = 'Relay ' + msg.rtt + ' ms';
                     pingEl.classList.remove('hidden');
                 }
                 return;
@@ -4331,8 +4433,66 @@ function initWebRTCController() {
     let pingTimer = null;
     let lastRtt = null;
     let brokerIndex = 0;
+    let pc = null;
+    let dc = null;
+    let p2pOpen = false;
+    const stateBuf = new Uint8Array(1);
 
     const state = { left: false, right: false, jump: false };
+
+    function closeP2P() {
+        p2pOpen = false;
+        if (dc) { try { dc.close(); } catch (e) {} dc = null; }
+        if (pc) { try { pc.close(); } catch (e) {} pc = null; }
+    }
+
+    function handleP2POffer(sdp) {
+        if (typeof RTCPeerConnection === 'undefined') return;
+        closeP2P();
+        try {
+            pc = new RTCPeerConnection(RTC_ICE_CONFIG);
+            pc.ondatachannel = ev => {
+                dc = ev.channel;
+                dc.binaryType = 'arraybuffer';
+                dc.onopen = () => {
+                    p2pOpen = true;
+                    setCtrlStatus('connected', 'Connected (P2P)', false);
+                    sendState();
+                };
+                dc.onclose = () => {
+                    p2pOpen = false;
+                    if (connectedToHost) {
+                        setCtrlStatus('connected', 'Connected (Relay)', false);
+                    }
+                };
+                dc.onmessage = msgEv => {
+                    if (typeof msgEv.data === 'string' && msgEv.data.startsWith('q:')) {
+                        const t = parseFloat(msgEv.data.slice(2));
+                        if (!isNaN(t)) {
+                            lastRtt = Math.round(performance.now() - t);
+                            pingEl.textContent = 'P2P ' + lastRtt + ' ms';
+                            try { dc.send('r:' + lastRtt); } catch (e) {}
+                        }
+                    }
+                };
+            };
+            pc.onicecandidate = ev => {
+                if (ev.candidate) {
+                    publishCtrl({ type: 'rtc-ice', candidate: ev.candidate });
+                }
+            };
+            pc.setRemoteDescription(new RTCSessionDescription(sdp))
+                .then(() => pc.createAnswer())
+                .then(answer => pc.setLocalDescription(answer))
+                .then(() => {
+                    if (pc && pc.localDescription) {
+                        publishCtrl({ type: 'rtc-answer', sdp: pc.localDescription });
+                    }
+                }).catch(() => {});
+        } catch (e) {
+            closeP2P();
+        }
+    }
 
     function vibrate(ms) {
         if (navigator.vibrate) {
@@ -4347,15 +4507,23 @@ function initWebRTCController() {
     }
 
     function sendState() {
+        const mask = (state.left ? 1 : 0) | (state.right ? 2 : 0) | (state.jump ? 4 : 0);
+        // Send packet FIRST for minimum input latency
+        if (p2pOpen && dc && dc.readyState === 'open') {
+            stateBuf[0] = mask;
+            try { dc.send(stateBuf); } catch (e) {}
+        } else if (client && client.connected) {
+            client.publish(topicCtrl, 's:' + mask, { qos: 0 });
+        }
+        // Update button visuals immediately after sending
         leftBtn.classList.toggle('active', state.left);
         rightBtn.classList.toggle('active', state.right);
         jumpBtn.classList.toggle('active', state.jump);
-        publishCtrl({ type: 'state', left: state.left, right: state.right, jump: state.jump });
     }
 
     function sendAction(key) {
-        vibrate(20);
         publishCtrl({ type: 'action', key });
+        vibrate(15);
     }
 
     function updateDpadFromTouches(e) {
@@ -4376,20 +4544,19 @@ function initWebRTCController() {
             }
         }
         if (nextLeft !== state.left || nextRight !== state.right) {
-            if ((nextLeft && !state.left) || (nextRight && !state.right)) {
-                vibrate(12);
-            }
+            const hit = (nextLeft && !state.left) || (nextRight && !state.right);
             state.left = nextLeft;
             state.right = nextRight;
             sendState();
+            if (hit) vibrate(8);
         }
     }
 
     function setJump(pressed) {
         if (pressed !== state.jump) {
-            if (pressed) vibrate(15);
             state.jump = pressed;
             sendState();
+            if (pressed) vibrate(10);
         }
     }
 
@@ -4432,6 +4599,7 @@ function initWebRTCController() {
 
     function connect() {
         stopTimers();
+        closeP2P();
         connectedToHost = false;
         if (client) { try { client.end(true); } catch (e) {} }
         state.left = state.right = state.jump = false;
@@ -4471,21 +4639,35 @@ function initWebRTCController() {
                 if (!connectedToHost) {
                     connectedToHost = true;
                     if (helloTimer) { clearInterval(helloTimer); helloTimer = null; }
-                    setCtrlStatus('connected', 'Connected', false);
+                    setCtrlStatus('connected', p2pOpen ? 'Connected (P2P)' : 'Connected (Relay)', false);
                     sendState();
                     pingTimer = setInterval(() => {
+                        if (p2pOpen && dc && dc.readyState === 'open') {
+                            try { dc.send('p:' + performance.now()); } catch (e) {}
+                        }
                         publishCtrl({ type: 'ping', t: performance.now(), rtt: lastRtt });
                     }, 2000);
                 }
                 return;
             }
+            if (msg.type === 'rtc-offer' && msg.sdp) {
+                handleP2POffer(msg.sdp);
+                return;
+            }
+            if (msg.type === 'rtc-ice' && pc && msg.candidate) {
+                pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+                return;
+            }
             if (msg.type === 'pong' && typeof msg.t === 'number') {
-                lastRtt = Math.round(performance.now() - msg.t);
-                pingEl.textContent = `${lastRtt} ms`;
+                if (!p2pOpen) {
+                    lastRtt = Math.round(performance.now() - msg.t);
+                    pingEl.textContent = 'Relay ' + lastRtt + ' ms';
+                }
                 return;
             }
             if (msg.type === 'bye') {
                 stopTimers();
+                closeP2P();
                 connectedToHost = false;
                 setCtrlStatus('error', 'Disconnected', true, 'Game closed or disconnected.');
             }
