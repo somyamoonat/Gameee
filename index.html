@@ -63,6 +63,7 @@
             </div>
             <div class="ctrl-brand">NINJA PAD</div>
             <div class="ctrl-meta-btns">
+                <button id="ctrl-layout-toggle" class="ctrl-mini" type="button" title="Switch between buttons and joystick">STICK</button>
                 <button id="ctrl-start" class="ctrl-mini ctrl-mini-start hidden" type="button">START</button>
                 <button id="ctrl-retry" class="ctrl-mini" type="button">RETRY</button>
                 <button id="ctrl-diff" class="ctrl-mini" type="button">DIFF</button>
@@ -84,6 +85,14 @@
                             <path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="square" stroke-linejoin="miter"/>
                         </svg>
                         <span class="ctrl-lbl">RIGHT</span>
+                    </div>
+                </div>
+
+                <div id="ctrl-joystick" class="ctrl-joystick hidden" aria-label="Joystick">
+                    <div class="ctrl-joy-ring">
+                        <span class="ctrl-joy-tick ctrl-joy-tick-left">&#9664;</span>
+                        <span class="ctrl-joy-tick ctrl-joy-tick-right">&#9654;</span>
+                        <div id="ctrl-joy-knob" class="ctrl-joy-knob"></div>
                     </div>
                 </div>
             </section>

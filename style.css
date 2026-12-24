@@ -531,6 +531,65 @@ html, body {
     touch-action: none;
 }
 
+.ctrl-joystick {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: none;
+}
+
+.ctrl-joy-ring {
+    position: relative;
+    height: min(100%, 236px);
+    width: auto;
+    aspect-ratio: 1 / 1;
+    border-radius: 50%;
+    background: #0c0c0e;
+    border: 2px solid #26262b;
+    box-shadow: inset 0 4px 14px rgba(0, 0, 0, 0.85);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: none;
+}
+
+.ctrl-joy-tick {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 12px;
+    color: #3f3f46;
+    pointer-events: none;
+}
+
+.ctrl-joy-tick-left {
+    left: 16px;
+}
+
+.ctrl-joy-tick-right {
+    right: 16px;
+}
+
+.ctrl-joy-knob {
+    width: 44%;
+    height: 44%;
+    border-radius: 50%;
+    background: #27272c;
+    border: 2px solid #3f3f46;
+    box-shadow: 0 6px 0 #09090b, inset 0 2px 0 rgba(255, 255, 255, 0.12);
+    transform: translate(0, 0);
+    transition: transform 0.08s ease-out, border-color 0.08s, background 0.08s;
+    pointer-events: none;
+}
+
+.ctrl-joy-knob.active {
+    transition: none;
+    border-color: var(--player-color, #ef4444);
+    background: #32323a;
+}
+
 .ctrl-btn {
     position: relative;
     flex: 1;
