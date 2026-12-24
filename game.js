@@ -3869,17 +3869,17 @@ INPUT = {
 
 // --- src/js/difficulty.js ---
 NORMAL_DIFFICULTY = {
-    'label': 'NORMAL',
+    'label': 'HARD',
     'timeFactor': 1,
     'visionFactor': 1
 };
 EASY_DIFFICULTY = {
-    'label': 'EASY',
+    'label': 'NORMAL',
     'timeFactor': 0.8,
     'visionFactor': 0.7
 };
 SUPER_EASY_DIFFICULTY = {
-    'label': 'SUPER EASY',
+    'label': 'EASY',
     'timeFactor': 0.6,
     'visionFactor': 0.5
 };
@@ -3891,9 +3891,9 @@ HARD_DIFFICULTY = {
 
 difficultySettings = () => {
     const settings = [
-        NORMAL_DIFFICULTY,
-        EASY_DIFFICULTY,
         SUPER_EASY_DIFFICULTY,
+        EASY_DIFFICULTY,
+        NORMAL_DIFFICULTY,
         HARD_DIFFICULTY
     ]
 
@@ -3927,7 +3927,7 @@ class Game {
         G.timer = 0;
         G.timerActive = false;
 
-        G.difficulty = NORMAL_DIFFICULTY;
+        G.difficulty = SUPER_EASY_DIFFICULTY;
         G.wasDifficultyChangedDuringRun = false;
         G.difficultyPromptShown = false;
 
