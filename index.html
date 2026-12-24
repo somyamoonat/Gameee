@@ -28,8 +28,8 @@
     <div id="rtc-modal" class="rtc-modal hidden" role="dialog" aria-modal="true" aria-labelledby="rtc-title">
         <div class="rtc-card">
             <button id="rtc-close" class="rtc-close" type="button" aria-label="Close">&times;</button>
-            <h2 id="rtc-title">PHONE CONTROLLER</h2>
-            <p class="rtc-subtitle">Scan with your phone camera to control the ninja</p>
+            <h2 id="rtc-title">PLAYER LOBBY</h2>
+            <p class="rtc-subtitle">Scan with 1 to 4 phones to join the race</p>
 
             <div class="rtc-status-row">
                 <span class="rtc-dot" id="rtc-status-dot"></span>
@@ -41,10 +41,13 @@
                 <div id="rtc-qr"></div>
             </div>
 
+            <div id="rtc-players" class="rtc-players"></div>
+
             <div id="rtc-warning" class="rtc-warning hidden"></div>
 
             <div class="rtc-actions rtc-actions-center">
-                <button id="rtc-disconnect-btn" class="rtc-danger hidden" type="button">Disconnect</button>
+                <button id="rtc-start-btn" class="rtc-primary hidden" type="button">Start Game</button>
+                <button id="rtc-disconnect-btn" class="rtc-danger hidden" type="button">Disconnect All</button>
             </div>
         </div>
     </div>
@@ -53,6 +56,7 @@
     <div id="controller-ui" class="controller-ui hidden">
         <header class="ctrl-bar">
             <div class="ctrl-status">
+                <span id="ctrl-player-badge" class="ctrl-player-badge hidden">P1</span>
                 <span class="rtc-dot" id="ctrl-dot"></span>
                 <span id="ctrl-status-text">Connecting...</span>
                 <span id="ctrl-ping" class="ctrl-ping"></span>

@@ -288,8 +288,68 @@ html, body {
     justify-content: center;
 }
 
-.rtc-actions-center:has(button.hidden) {
+.rtc-actions-center:has(button.hidden):not(:has(button:not(.hidden))) {
     display: none;
+}
+
+.rtc-players {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin: 0 0 12px;
+}
+
+.rtc-slot {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    padding: 8px 6px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.03);
+    font-size: 11px;
+    color: #71717a;
+}
+
+.rtc-slot.joined {
+    border-color: var(--slot-color, #22c55e);
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+}
+
+.rtc-slot-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #3f3f46;
+}
+
+.rtc-slot.joined .rtc-slot-dot {
+    background: var(--slot-color, #22c55e);
+}
+
+.rtc-slot-label {
+    font-weight: 800;
+    letter-spacing: 0.06em;
+}
+
+.rtc-slot-meta {
+    font-size: 9px;
+    color: #a1a1aa;
+}
+
+.rtc-primary {
+    border-color: #ef4444 !important;
+    background: #dc2626 !important;
+    color: #fff !important;
+    padding: 9px 18px !important;
+    font-size: 12px !important;
+    letter-spacing: 0.06em;
+}
+
+.rtc-primary:hover {
+    background: #b91c1c !important;
 }
 
 .rtc-room-badge {
@@ -488,17 +548,30 @@ html, body {
     touch-action: none;
 }
 
+.ctrl-player-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--player-color, #ef4444);
+    color: #09090b;
+    font-size: 10px;
+    font-weight: 900;
+    letter-spacing: 0.06em;
+}
+
 .ctrl-jump {
     flex: 0 0 auto;
     height: min(100%, 236px);
     width: auto;
     aspect-ratio: 1 / 1;
     border-radius: 50%;
-    border: 1px solid #e13b3b;
-    background: #c81e1e;
+    border: 1px solid var(--player-color, #e13b3b);
+    background: var(--player-color, #c81e1e);
     color: #fff;
     box-shadow:
-        0 8px 0 #5f0e0e,
+        0 8px 0 rgba(0, 0, 0, 0.55),
         0 0 0 10px #0c0c0e,
         0 0 0 11px #26262b,
         inset 0 2px 0 rgba(255, 255, 255, 0.22);
@@ -507,12 +580,11 @@ html, body {
 .ctrl-jump.active {
     transform: translateY(6px);
     box-shadow:
-        0 2px 0 #5f0e0e,
+        0 2px 0 rgba(0, 0, 0, 0.55),
         0 0 0 10px #0c0c0e,
         0 0 0 11px #26262b,
         inset 0 2px 0 rgba(255, 255, 255, 0.14);
-    border-color: #f87171;
-    background: #dc2626;
+    filter: brightness(1.12);
     color: #fff;
 }
 

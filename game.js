@@ -1088,9 +1088,9 @@ renderLegs = (context, clock, walking) => {
     context.fr(8, visualRadius - legLength, -4, rightRatio * legLength);
 }
 
-renderBandana = (context, characterPosition, bandanaTrail) => {
+renderBandana = (context, characterPosition, bandanaTrail, color) => {
     R.lineWidth = 8;
-    R.strokeStyle = '#000';
+    R.strokeStyle = color || '#000';
     R.lineJoin = 'round';
     beginPath();
     moveTo(characterPosition.x, characterPosition.y);
@@ -1117,10 +1117,11 @@ renderBandana = (context, characterPosition, bandanaTrail) => {
 
 // --- src/js/elements/player.js ---
 class Player {
-    constructor(level, x, y) {
+    constructor(level, x, y, meta) {
         this.level = level;
         this.x = x;
         this.y = y;
+        this.meta = meta || null;
         this.previous = {};
 
         this.vX = this.vY = 0;
@@ -1140,7 +1141,15 @@ class Player {
 
         this.clock = 0;
 
+        this.alive = true;
+        this.invulnTimer = 0;
+        this.respawnTimer = 0;
+
         this.bandanaTrail = [];
+    }
+
+    get inputState() {
+        return (this.meta && this.meta.input) ? this.meta.input : remoteDown;
     }
 
     get landed() {
@@ -1175,6 +1184,20 @@ class Player {
     }
 
     cycle(e) {
+        if (!this.alive) {
+            this.respawnTimer -= e;
+            if (this.respawnTimer <= 0 && !this.level.ended) {
+                this.alive = true;
+                this.invulnTimer = 1.2;
+                this.vX = this.vY = 0;
+                this.spawn();
+            }
+            return;
+        }
+        if (this.invulnTimer > 0) {
+            this.invulnTimer = max(0, this.invulnTimer - e);
+        }
+
         let remaining = e;
         do {
             const sub = min(remaining, 1 / 60);
@@ -1194,7 +1217,7 @@ class Player {
 
         this.clock += e;
 
-        const holdingJump = INPUT.jump();
+        const holdingJump = this.inputState.jump;
         this.jumpReleased = this.jumpReleased || !holdingJump;
 
         if (holdingJump) {
@@ -1245,11 +1268,11 @@ class Player {
 
         // Left/right
         let dX = 0, targetVX = 0;
-        if (INPUT.left()) {
+        if (this.inputState.left) {
             dX = -1;
             targetVX = -PLAYER_HORIZONTAL_SPEED;
         }
-        if (INPUT.right()) {
+        if (this.inputState.right) {
             dX = 1;
             targetVX = PLAYER_HORIZONTAL_SPEED;
         }
@@ -1474,14 +1497,39 @@ class Player {
     }
 
     render() {
-        renderBandana(R, this, this.bandanaTrail);
+        if (!this.alive) {
+            return;
+        }
+
+        const isMulti = this.level.players && this.level.players.length > 1;
+        const bandanaColor = (isMulti && this.meta) ? this.meta.color : '#000';
+
+        if (this.invulnTimer > 0 && Math.floor(this.invulnTimer * 12) % 2 === 0) {
+            R.globalAlpha = 0.45;
+        }
+
+        renderBandana(R, this, this.bandanaTrail, bandanaColor);
 
         // Then render the actual character
         wrap(() => {
-            // R.globalAlpha = this.canJump ? 1 : 0.5;
             translate(this.x, this.y);
             renderCharacter.apply(null, this.renderCharacterParams);
         });
+
+        // Show colored player badge above head in multiplayer
+        if (isMulti && this.meta) {
+            wrap(() => {
+                R.globalAlpha = 1;
+                R.font = 'bold 12px Courier, monospace';
+                R.textAlign = 'center';
+                R.textBaseline = 'middle';
+                const tagY = this.y - PLAYER_RADIUS - 14;
+                fs('rgba(0,0,0,0.72)');
+                fr(this.x - 14, tagY - 8, 28, 16);
+                fs(this.meta.color);
+                fillText(this.meta.label, this.x, tagY + 1);
+            });
+        }
     }
 }
 
@@ -1495,8 +1543,15 @@ class Exit {
     }
 
     cycle(e) {
-        if (this.level.player && dist(this, this.level.player) < CELL_SIZE / 2) {
-            this.level.foundExit();
+        const players = this.level.players && this.level.players.length
+            ? this.level.players
+            : (this.level.player ? [this.level.player] : []);
+        for (let i = 0; i < players.length; i++) {
+            const p = players[i];
+            if (p && p.alive && dist(this, p) < CELL_SIZE / 2) {
+                this.level.foundExit(p);
+                return;
+            }
         }
     }
 
@@ -1540,37 +1595,58 @@ class PlayerSpotter {
     }
 
     cycle() {
-        if (!this.foundPlayer) {
-            this.foundPlayer = this.seesPlayer;
-            if (this.foundPlayer) {
+        const spotted = this.findSpottedPlayer();
+        if (spotted) {
+            if (!this.level.players || this.level.players.length <= 1) {
+                this.foundPlayer = true;
                 this.level.wasFound();
+            } else {
+                this.level.playerSpotted(spotted, this);
             }
+        } else {
+            this.foundPlayer = false;
         }
     }
 
-    get seesPlayer() {
+    findSpottedPlayer() {
         if (G.difficulty.noSpotters) {
-            return false;
+            return null;
         }
-
-        // Check if the player is close enough, and within the FOV first
-        const angleToPlayer = angleBetween(this, this.level.player);
-        const distToPlayer = dist(this, this.level.player);
-
         if (DEBUG && getDebugValue('invisible')) {
-            return false;
+            return null;
         }
 
-        if (distToPlayer < PLAYER_RADIUS + this.radius) {
-            return true;
-        }
+        const players = this.level.players && this.level.players.length
+            ? this.level.players
+            : (this.level.player ? [this.level.player] : []);
 
-        if (abs(normalize(this.angle - angleToPlayer)) > this.halfFov || distToPlayer > this.appliedMaxDistance) {
-            return false;
-        }
+        for (let i = 0; i < players.length; i++) {
+            const p = players[i];
+            if (!p || !p.alive || p.invulnTimer > 0) {
+                continue;
+            }
 
-        const impact = castRay(this.x, this.y, angleToPlayer, this.appliedMaxDistance);
-        return dist(this, impact) >= distToPlayer;
+            const angleToPlayer = angleBetween(this, p);
+            const distToPlayer = dist(this, p);
+
+            if (distToPlayer < PLAYER_RADIUS + this.radius) {
+                return p;
+            }
+
+            if (abs(normalize(this.angle - angleToPlayer)) > this.halfFov || distToPlayer > this.appliedMaxDistance) {
+                continue;
+            }
+
+            const impact = castRay(this.x, this.y, angleToPlayer, this.appliedMaxDistance);
+            if (dist(this, impact) >= distToPlayer) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    get seesPlayer() {
+        return !!this.findSpottedPlayer();
     }
 
     render() {
@@ -1826,24 +1902,41 @@ class Level {
         }
     }
 
-    foundExit() {
+    foundExit(winner) {
         this.endWith(() => {
             exitSound();
 
             const hasNextLevel = LEVELS[this.index + 1];
-            G.menu = new Menu(
-                pick([
-                    'SEARCHING FOR EVIL PLANS...',
-                    'GET http://evil.corp/plans.pdf',
-                    'GET http://localhost/evil-plans.pdf',
-                    'BROWSING FILES...',
-                ]),
-                hasNextLevel ? pick([
-                    '404 NOT FOUND',
-                    'FILE NOT FOUND',
-                    'NOTHING HERE',
-                ]) : '200 FOUND!'
-            );
+            const isMulti = this.players && this.players.length > 1;
+            if (isMulti && winner && winner.meta) {
+                winner.meta.score = (winner.meta.score || 0) + 1;
+            }
+
+            let titleText = pick([
+                'SEARCHING FOR EVIL PLANS...',
+                'GET http://evil.corp/plans.pdf',
+                'GET http://localhost/evil-plans.pdf',
+                'BROWSING FILES...',
+            ]);
+            let subtitleText = hasNextLevel ? pick([
+                '404 NOT FOUND',
+                'FILE NOT FOUND',
+                'NOTHING HERE',
+            ]) : '200 FOUND!';
+
+            if (isMulti && winner && winner.meta) {
+                if (hasNextLevel) {
+                    titleText = winner.meta.label + ' REACHED THE EXIT!';
+                    subtitleText = winner.meta.label + ' +1 POINT';
+                } else {
+                    const sorted = window.REMOTE_PLAYERS.slice().sort((a, b) => (b.score || 0) - (a.score || 0));
+                    const champ = sorted[0] || winner.meta;
+                    titleText = 'EVIL PLANS FOUND!';
+                    subtitleText = champ.label + ' WINS (' + (champ.score || 0) + ' PTS)';
+                }
+            }
+
+            G.menu = new Menu(titleText, subtitleText);
             G.menu.animateIn();
 
             setTimeout(() => {
@@ -1862,6 +1955,35 @@ class Level {
                 }
             }, 2500);
         });
+    }
+
+    playerSpotted(p, spotter) {
+        if (!p || !p.alive || p.invulnTimer > 0) return;
+        p.alive = false;
+        p.respawnTimer = 1.5;
+        if (p.meta) {
+            p.meta.deaths = (p.meta.deaths || 0) + 1;
+        }
+        failSound();
+
+        // Burst particles in the player's color
+        const color = (p.meta && p.meta.color) ? p.meta.color : '#f00';
+        for (let i = 0; i < 18; i++) {
+            this.particle({
+                size: [8, 2],
+                color: color,
+                duration: rnd(0.3, 0.7),
+                x: [p.x, rnd(-90, 90)],
+                y: [p.y, rnd(-90, 90)]
+            });
+        }
+
+        // If every player is caught at the same time, end the round normally
+        const anyAlive = this.players.some(pl => pl.alive);
+        if (!anyAlive) {
+            if (spotter) spotter.foundPlayer = true;
+            this.wasFound();
+        }
     }
 
     wasFound() {
@@ -1885,6 +2007,29 @@ class Level {
         });
     }
 
+    spawnRemotePlayer(meta) {
+        if (!this.players) this.players = [];
+        if (this.players.some(p => p.meta && p.meta.id === meta.id)) {
+            return;
+        }
+        const slotIndex = meta.slot || 0;
+        const offset = (slotIndex % 2 === 0 ? -1 : 1) * (Math.floor(slotIndex / 2) * 14 + (this.players.length > 0 ? 8 : 0));
+        const baseX = toMiddleCellCoord(this.definition.spawn[1]);
+        const spawnX = limit(CELL_SIZE + PLAYER_RADIUS, baseX + offset, LEVEL_WIDTH - CELL_SIZE - PLAYER_RADIUS);
+        const spawnY = toMiddleCellCoord(this.definition.spawn[0]);
+
+        const p = new Player(this, spawnX, spawnY, meta);
+        this.players.push(p);
+        this.cyclables.push(p);
+        if (!this.player) {
+            this.player = p;
+        }
+        if (this.started) {
+            p.spawn();
+            this.renderables.push(p);
+        }
+    }
+
     prepare() {
         this.ended = false;
         this.started = false;
@@ -1893,13 +2038,28 @@ class Level {
 
         this.cyclables = [];
         this.renderables = [];
+        this.players = [];
 
-        this.player = new Player(
-            this,
-            toMiddleCellCoord(this.definition.spawn[1]),
-            toMiddleCellCoord(this.definition.spawn[0])
-        );
-        this.cyclables.push(this.player);
+        const spawnX = toMiddleCellCoord(this.definition.spawn[1]);
+        const spawnY = toMiddleCellCoord(this.definition.spawn[0]);
+        const activeMetas = (window.REMOTE_PLAYERS && window.REMOTE_PLAYERS.length)
+            ? window.REMOTE_PLAYERS
+            : [{ id: 'solo', slot: 0, label: 'P1', color: '#000', input: remoteDown, score: 0, deaths: 0 }];
+
+        activeMetas.forEach((meta, idx) => {
+            const offset = activeMetas.length > 1
+                ? ((idx - (activeMetas.length - 1) / 2) * 14)
+                : 0;
+            const p = new Player(
+                this,
+                limit(CELL_SIZE + PLAYER_RADIUS, spawnX + offset, LEVEL_WIDTH - CELL_SIZE - PLAYER_RADIUS),
+                spawnY,
+                meta
+            );
+            this.players.push(p);
+            this.cyclables.push(p);
+        });
+        this.player = this.players[0];
 
         const exit = new Exit(
             this,
@@ -1930,8 +2090,14 @@ class Level {
     start() {
         this.started = true;
 
-        this.player.spawn();
-        this.renderables.push(this.player);
+        this.players.forEach(p => {
+            p.alive = true;
+            p.invulnTimer = 0.8;
+            p.spawn();
+            if (this.renderables.indexOf(p) === -1) {
+                this.renderables.push(p);
+            }
+        });
     }
 
     stop() {
@@ -3595,7 +3761,7 @@ class Game {
         G.clock += e;
         G.shakeTitleTime -= e;
 
-        if (INPUT.jump()) {
+        if (INPUT.jump() && !window.LOBBY_OPEN) {
             G.startAnimation();
         }
 
@@ -3936,13 +4102,33 @@ class Game {
             shadowedText(value, 20, 30 + 40 + i * 90);
         }));
 
+        // Multiplayer scoreboard (right side panel, shown when 2+ players joined)
+        if (window.REMOTE_PLAYERS && window.REMOTE_PLAYERS.length > 1) {
+            const sorted = window.REMOTE_PLAYERS.slice().sort((a, b) => (b.score || 0) - (a.score || 0));
+            const sbX = CANVAS_WIDTH - 20;
+            R.textAlign = 'right';
+            R.textBaseline = 'middle';
+            R.font = italicFont(18);
+            shadowedText('SCOREBOARD:', sbX, 46);
+
+            sorted.forEach((pl, idx) => {
+                const rowY = 92 + idx * 46;
+                R.font = font(28);
+                fs('#000');
+                fillText(pl.label + '  ' + (pl.score || 0), sbX, rowY + 3);
+                fs(pl.color);
+                fillText(pl.label + '  ' + (pl.score || 0), sbX, rowY);
+            });
+        }
+
         // Phone controller status
         R.textAlign = 'right';
         R.textBaseline = 'alphabetic';
         R.font = '18pt Courier';
-        fs(window.IS_PHONE_CONNECTED ? '#4ade80' : '#f59e0b');
+        const pCount = window.REMOTE_PLAYERS ? window.REMOTE_PLAYERS.length : 0;
+        fs(pCount > 0 ? '#4ade80' : '#f59e0b');
         fillText(
-            'Phone: ' + (window.IS_PHONE_CONNECTED ? 'connected' : 'scan QR'),
+            pCount > 0 ? ('Players: ' + pCount + '/4') : 'Phone: scan QR',
             CANVAS_WIDTH - 20,
             CANVAS_HEIGHT - 20
         );
@@ -4037,10 +4223,48 @@ const RTC_ICE_CONFIG = {
     ]
 };
 
+const PLAYER_COLORS = ['#ef4444', '#06b6d4', '#f59e0b', '#22c55e'];
+const PLAYER_LABELS = ['P1', 'P2', 'P3', 'P4'];
+const MAX_PLAYERS = 4;
+window.REMOTE_PLAYERS = [];
+window.IS_PHONE_CONNECTED = false;
+window.LOBBY_OPEN = false;
+
+function getOrCreatePhoneId() {
+    try {
+        let id = sessionStorage.getItem('nve_player_id');
+        if (!id) {
+            id = 'p-' + Math.random().toString(36).slice(2, 8);
+            sessionStorage.setItem('nve_player_id', id);
+        }
+        return id;
+    } catch (e) {
+        return 'p-' + Math.random().toString(36).slice(2, 8);
+    }
+}
+
+function applyStateMaskTo(target, mask) {
+    target.left = !!(mask & 1);
+    target.right = !!(mask & 2);
+    target.jump = !!(mask & 4);
+}
+
+function syncGlobalRemoteDown() {
+    let anyLeft = false, anyRight = false, anyJump = false, anyRetry = false;
+    window.REMOTE_PLAYERS.forEach(p => {
+        if (p.input.left) anyLeft = true;
+        if (p.input.right) anyRight = true;
+        if (p.input.jump) anyJump = true;
+        if (p.input.retry) anyRetry = true;
+    });
+    remoteDown.left = anyLeft;
+    remoteDown.right = anyRight;
+    remoteDown.jump = anyJump;
+    remoteDown.retry = anyRetry;
+}
+
 function applyStateMask(mask) {
-    remoteDown.left = !!(mask & 1);
-    remoteDown.right = !!(mask & 2);
-    remoteDown.jump = !!(mask & 4);
+    applyStateMaskTo(remoteDown, mask);
 }
 
 function initWebRTCHost() {
@@ -4053,119 +4277,47 @@ function initWebRTCHost() {
     const statusText = document.getElementById('rtc-status-text');
     const pingEl = document.getElementById('rtc-ping');
     const qrEl = document.getElementById('rtc-qr');
+    const playersEl = document.getElementById('rtc-players');
+    const startBtn = document.getElementById('rtc-start-btn');
     const warningEl = document.getElementById('rtc-warning');
-    const urlInput = document.getElementById('rtc-url-input');
-    const copyBtn = document.getElementById('rtc-copy-btn');
-    const hostInput = document.getElementById('rtc-host-input');
-    const applyHostBtn = document.getElementById('rtc-apply-host');
-    const roomCodeEl = document.getElementById('rtc-room-code');
     const disconnectBtn = document.getElementById('rtc-disconnect-btn');
-    const regenerateBtn = document.getElementById('rtc-regenerate-btn');
 
     if (!fab || !modal) return;
 
     let client = null;
     let roomCode = '';
-    let customBaseUrl = '';
-    let phoneConnected = false;
-    let lastSeenAt = 0;
     let watchdogTimer = null;
     let brokerIndex = 0;
-    let pc = null;
-    let dc = null;
-    let p2pOpen = false;
 
-    function closeP2P() {
-        p2pOpen = false;
-        if (dc) { try { dc.close(); } catch (e) {} dc = null; }
-        if (pc) { try { pc.close(); } catch (e) {} pc = null; }
-    }
+    function topicCtrlWildcard() { return 'nve-game/' + roomCode + '/ctrl/+'; }
+    function topicHostFor(pid) { return 'nve-game/' + roomCode + '/host/' + pid; }
 
-    function startP2POffer() {
-        if (typeof RTCPeerConnection === 'undefined') return;
-        closeP2P();
-        try {
-            pc = new RTCPeerConnection(RTC_ICE_CONFIG);
-            dc = pc.createDataChannel('ctrl', { ordered: false, maxRetransmits: 0 });
-            dc.binaryType = 'arraybuffer';
-
-            dc.onopen = () => {
-                p2pOpen = true;
-                setHostStatus('connected', 'Phone connected (Direct P2P)!', true);
-            };
-            dc.onclose = () => {
-                p2pOpen = false;
-            };
-            dc.onmessage = ev => {
-                lastSeenAt = Date.now();
-                if (ev.data instanceof ArrayBuffer) {
-                    const view = new Uint8Array(ev.data);
-                    if (view.length === 1) {
-                        applyStateMask(view[0]);
-                    }
-                    return;
-                }
-                if (typeof ev.data === 'string') {
-                    if (ev.data.startsWith('p:')) {
-                        try { dc.send('q:' + ev.data.slice(2)); } catch (e) {}
-                    } else if (ev.data.startsWith('r:')) {
-                        pingEl.textContent = 'P2P ' + ev.data.slice(2) + ' ms';
-                        pingEl.classList.remove('hidden');
-                    }
-                }
-            };
-
-            pc.onicecandidate = ev => {
-                if (ev.candidate) {
-                    publishHost({ type: 'rtc-ice', candidate: ev.candidate });
-                }
-            };
-            pc.onconnectionstatechange = () => {
-                if (pc && (pc.connectionState === 'failed' || pc.connectionState === 'closed')) {
-                    p2pOpen = false;
-                }
-            };
-
-            pc.createOffer().then(offer => pc.setLocalDescription(offer)).then(() => {
-                if (pc && pc.localDescription) {
-                    publishHost({ type: 'rtc-offer', sdp: pc.localDescription });
-                }
-            }).catch(() => {});
-        } catch (e) {
-            closeP2P();
-        }
-    }
-
-    function topicCtrl() { return 'nve-game/' + roomCode + '/ctrl'; }
-    function topicHost() { return 'nve-game/' + roomCode + '/host'; }
-
-    function getBaseUrl() {
-        if (customBaseUrl) return customBaseUrl;
-        return location.origin + location.pathname;
+    function setLobbyOpen(isOpen) {
+        window.LOBBY_OPEN = !!isOpen;
+        modal.classList.toggle('hidden', !isOpen);
     }
 
     function updateWarning() {
-        const base = getBaseUrl();
-        if (location.protocol === 'file:' && !customBaseUrl) {
+        const base = location.origin + location.pathname;
+        if (location.protocol === 'file:') {
             warningEl.classList.remove('hidden');
-            warningEl.textContent = 'Opened via file:// — a phone cannot scan a local file path. Open this over your deployed HTTPS URL or LAN IP.';
+            warningEl.textContent = 'Opened via file:// — open over your deployed HTTPS URL or LAN IP so phones can scan.';
         } else if (/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(base)) {
             warningEl.classList.remove('hidden');
-            warningEl.textContent = 'Currently using localhost — replace it below with your LAN IP or deployed HTTPS URL so your phone can reach it.';
+            warningEl.textContent = 'Currently using localhost — open over your deployed HTTPS URL or LAN IP so phones can join.';
         } else {
             warningEl.classList.add('hidden');
         }
     }
 
     function buildControllerUrl() {
-        const base = getBaseUrl();
+        const base = location.origin + location.pathname;
         const sep = base.includes('?') ? '&' : '?';
         return `${base}${sep}mode=controller&peer=${encodeURIComponent(roomCode)}`;
     }
 
     function renderQR() {
         const url = buildControllerUrl();
-        if (urlInput) urlInput.value = url;
         updateWarning();
         qrEl.innerHTML = '';
         if (typeof QRCode === 'undefined') {
@@ -4182,57 +4334,233 @@ function initWebRTCHost() {
         });
     }
 
-    function setHostStatus(state, text, connected) {
-        phoneConnected = !!connected;
-        window.IS_PHONE_CONNECTED = !!connected;
-        setDotState(fabDot, state);
-        setDotState(statusDot, state);
-        statusText.textContent = text;
-        fabLabel.textContent = connected ? 'Phone Connected' : 'Scan QR to Play';
-        disconnectBtn.classList.toggle('hidden', !connected);
-        if (!connected) {
-            pingEl.classList.add('hidden');
+    function renderPlayersUI() {
+        const list = window.REMOTE_PLAYERS;
+        const count = list.length;
+        window.IS_PHONE_CONNECTED = count > 0;
+
+        if (playersEl) {
+            let html = '';
+            for (let i = 0; i < MAX_PLAYERS; i++) {
+                const p = list.find(x => x.slot === i);
+                if (p) {
+                    const meta = p.p2pOpen
+                        ? ('P2P' + (p.rtt !== null ? ' ' + p.rtt + 'ms' : ''))
+                        : (p.rtt !== null ? p.rtt + 'ms' : 'Ready');
+                    html += `<div class="rtc-slot joined" style="--slot-color:${p.color}">
+                        <span class="rtc-slot-dot"></span>
+                        <span class="rtc-slot-label">${p.label}</span>
+                        <span class="rtc-slot-meta">${meta}</span>
+                    </div>`;
+                } else {
+                    html += `<div class="rtc-slot">
+                        <span class="rtc-slot-dot"></span>
+                        <span class="rtc-slot-label">${PLAYER_LABELS[i]}</span>
+                        <span class="rtc-slot-meta">Open</span>
+                    </div>`;
+                }
+            }
+            playersEl.innerHTML = html;
+        }
+
+        if (startBtn) {
+            startBtn.classList.toggle('hidden', count === 0);
+            startBtn.textContent = (G && G.isStarted) ? 'Resume Game' : (count > 1 ? `Start Race (${count}P)` : 'Start Game');
+        }
+        if (disconnectBtn) {
+            disconnectBtn.classList.toggle('hidden', count === 0);
+        }
+
+        if (count > 0) {
+            setDotState(fabDot, 'connected');
+            setDotState(statusDot, 'connected');
+            fabLabel.textContent = count === 1 ? '1 Player' : `${count} Players`;
+            statusText.textContent = count === MAX_PLAYERS
+                ? 'Lobby full (4/4 ready!)'
+                : `${count}/4 player${count > 1 ? 's' : ''} joined — scan to join`;
+            if (pingEl) {
+                const p2pCount = list.filter(p => p.p2pOpen).length;
+                if (p2pCount > 0) {
+                    pingEl.textContent = p2pCount === count ? 'All P2P' : `${p2pCount} P2P`;
+                    pingEl.classList.remove('hidden');
+                } else {
+                    pingEl.classList.add('hidden');
+                }
+            }
+        } else {
+            setDotState(fabDot, 'waiting');
+            setDotState(statusDot, 'waiting');
+            fabLabel.textContent = 'Scan QR to Play';
+            statusText.textContent = 'Waiting for players to scan QR...';
+            if (pingEl) pingEl.classList.add('hidden');
         }
     }
 
-    function publishHost(payload) {
+    function publishHostTo(pid, payload) {
         if (client && client.connected) {
-            client.publish(topicHost(), JSON.stringify(payload), { qos: 0 });
+            client.publish(topicHostFor(pid), JSON.stringify(payload), { qos: 0 });
         }
     }
 
-    function disconnectPhone(msg, reopenModal) {
-        closeP2P();
-        clearRemoteInputs();
-        setHostStatus('waiting', msg || 'Phone disconnected. Scan QR to reconnect.', false);
-        if (reopenModal) {
-            modal.classList.remove('hidden');
+    function closePlayerP2P(p) {
+        p.p2pOpen = false;
+        if (p.dc) { try { p.dc.close(); } catch (e) {} p.dc = null; }
+        if (p.pc) { try { p.pc.close(); } catch (e) {} p.pc = null; }
+    }
+
+    function startP2POfferFor(p) {
+        if (typeof RTCPeerConnection === 'undefined') return;
+        closePlayerP2P(p);
+        try {
+            const pc = new RTCPeerConnection(RTC_ICE_CONFIG);
+            const dc = pc.createDataChannel('ctrl', { ordered: false, maxRetransmits: 0 });
+            dc.binaryType = 'arraybuffer';
+            p.pc = pc;
+            p.dc = dc;
+
+            dc.onopen = () => {
+                p.p2pOpen = true;
+                renderPlayersUI();
+            };
+            dc.onclose = () => {
+                p.p2pOpen = false;
+                renderPlayersUI();
+            };
+            dc.onmessage = ev => {
+                p.lastSeenAt = Date.now();
+                if (ev.data instanceof ArrayBuffer) {
+                    const view = new Uint8Array(ev.data);
+                    if (view.length === 1) {
+                        applyStateMaskTo(p.input, view[0]);
+                        syncGlobalRemoteDown();
+                    }
+                    return;
+                }
+                if (typeof ev.data === 'string') {
+                    if (ev.data.startsWith('p:')) {
+                        try { dc.send('q:' + ev.data.slice(2)); } catch (e) {}
+                    } else if (ev.data.startsWith('r:')) {
+                        p.rtt = parseInt(ev.data.slice(2), 10) || 0;
+                        renderPlayersUI();
+                    }
+                }
+            };
+
+            pc.onicecandidate = ev => {
+                if (ev.candidate) {
+                    publishHostTo(p.id, { type: 'rtc-ice', candidate: ev.candidate });
+                }
+            };
+            pc.onconnectionstatechange = () => {
+                if (p.pc && (p.pc.connectionState === 'failed' || p.pc.connectionState === 'closed')) {
+                    p.p2pOpen = false;
+                    renderPlayersUI();
+                }
+            };
+
+            pc.createOffer().then(offer => pc.setLocalDescription(offer)).then(() => {
+                if (p.pc && p.pc.localDescription) {
+                    publishHostTo(p.id, { type: 'rtc-offer', sdp: p.pc.localDescription });
+                }
+            }).catch(() => {});
+        } catch (e) {
+            closePlayerP2P(p);
         }
+    }
+
+    function getOrAssignPlayer(pid) {
+        let p = window.REMOTE_PLAYERS.find(x => x.id === pid);
+        if (p) {
+            p.lastSeenAt = Date.now();
+            return p;
+        }
+        if (window.REMOTE_PLAYERS.length >= MAX_PLAYERS) {
+            return null;
+        }
+        const usedSlots = new Set(window.REMOTE_PLAYERS.map(x => x.slot));
+        let slot = 0;
+        while (usedSlots.has(slot) && slot < MAX_PLAYERS) slot++;
+
+        p = {
+            id: pid,
+            slot: slot,
+            label: PLAYER_LABELS[slot],
+            color: PLAYER_COLORS[slot],
+            input: { left: false, right: false, jump: false, retry: false },
+            score: 0,
+            deaths: 0,
+            pc: null,
+            dc: null,
+            p2pOpen: false,
+            lastSeenAt: Date.now(),
+            rtt: null
+        };
+        window.REMOTE_PLAYERS.push(p);
+        window.REMOTE_PLAYERS.sort((a, b) => a.slot - b.slot);
+
+        // If the game is already running, spawn the new ninja mid-round!
+        if (G && G.level && G.isStarted) {
+            G.level.spawnRemotePlayer(p);
+        }
+        renderPlayersUI();
+        return p;
+    }
+
+    function removePlayer(pid) {
+        const idx = window.REMOTE_PLAYERS.findIndex(x => x.id === pid);
+        if (idx === -1) return;
+        const p = window.REMOTE_PLAYERS[idx];
+        closePlayerP2P(p);
+        window.REMOTE_PLAYERS.splice(idx, 1);
+        syncGlobalRemoteDown();
+
+        if (G && G.level && G.level.players && window.REMOTE_PLAYERS.length > 0) {
+            const entIdx = G.level.players.findIndex(ent => ent.meta && ent.meta.id === pid);
+            if (entIdx !== -1) {
+                const ent = G.level.players[entIdx];
+                G.level.players.splice(entIdx, 1);
+                remove(G.level.cyclables, ent);
+                remove(G.level.renderables, ent);
+            }
+        }
+        renderPlayersUI();
+        if (window.REMOTE_PLAYERS.length === 0) {
+            setLobbyOpen(true);
+        }
+    }
+
+    function disconnectAllPlayers() {
+        window.REMOTE_PLAYERS.slice().forEach(p => {
+            publishHostTo(p.id, { type: 'bye' });
+            closePlayerP2P(p);
+        });
+        window.REMOTE_PLAYERS = [];
+        clearRemoteInputs();
+        renderPlayersUI();
     }
 
     function startRoom(newCode) {
-        closeP2P();
         if (watchdogTimer) clearInterval(watchdogTimer);
         if (client) {
             try { client.end(true); } catch (e) {}
             client = null;
         }
-        clearRemoteInputs();
-        phoneConnected = false;
+        disconnectAllPlayers();
 
         if (newCode || !roomCode) {
             roomCode = makeRoomCode();
         }
-        if (roomCodeEl) roomCodeEl.textContent = roomCode;
         renderQR();
 
         if (typeof mqtt === 'undefined') {
-            setHostStatus('error', 'Relay library failed to load (check internet)', false);
+            setDotState(statusDot, 'error');
+            statusText.textContent = 'Relay library failed to load';
             return;
         }
 
         const brokerUrl = RELAY_BROKERS[brokerIndex % RELAY_BROKERS.length];
-        setHostStatus('waiting', 'Connecting to relay...', false);
+        setDotState(statusDot, 'waiting');
+        statusText.textContent = 'Connecting to lobby...';
 
         client = mqtt.connect(brokerUrl, {
             clientId: 'nve-host-' + roomCode + '-' + Math.random().toString(16).slice(2, 6),
@@ -4242,27 +4570,31 @@ function initWebRTCHost() {
         });
 
         client.on('connect', () => {
-            client.subscribe(topicCtrl(), { qos: 0 }, err => {
+            client.subscribe(topicCtrlWildcard(), { qos: 0 }, err => {
                 if (err) {
-                    setHostStatus('error', 'Failed to open room', false);
+                    setDotState(statusDot, 'error');
+                    statusText.textContent = 'Failed to open lobby';
                     return;
                 }
-                setHostStatus('waiting', 'Waiting for phone to scan QR...', false);
+                renderPlayersUI();
             });
         });
 
-        client.on('message', (_topic, buf) => {
-            const raw = buf.toString();
-            lastSeenAt = Date.now();
+        client.on('message', (topic, buf) => {
+            const parts = topic.split('/');
+            const pid = parts[3];
+            if (!pid) return;
 
-            // Ultra-compact bitmask state packet ("s:5")
+            const raw = buf.toString();
+
+            // Compact bitmask state packet ("s:5")
             if (raw.length >= 3 && raw[0] === 's' && raw[1] === ':') {
-                if (!phoneConnected) {
-                    setHostStatus('connected', 'Phone connected!', true);
-                    modal.classList.add('hidden');
-                }
-                if (!p2pOpen) {
-                    applyStateMask(parseInt(raw.slice(2), 10) || 0);
+                const p = window.REMOTE_PLAYERS.find(x => x.id === pid);
+                if (!p) return;
+                p.lastSeenAt = Date.now();
+                if (!p.p2pOpen) {
+                    applyStateMaskTo(p.input, parseInt(raw.slice(2), 10) || 0);
+                    syncGlobalRemoteDown();
                 }
                 return;
             }
@@ -4272,125 +4604,120 @@ function initWebRTCHost() {
             if (!msg || typeof msg !== 'object') return;
 
             if (msg.type === 'hello') {
-                setHostStatus('connected', 'Phone connected!', true);
-                modal.classList.add('hidden');
-                publishHost({ type: 'welcome' });
-                startP2POffer();
+                const p = getOrAssignPlayer(pid);
+                if (!p) {
+                    publishHostTo(pid, { type: 'full' });
+                    return;
+                }
+                publishHostTo(pid, {
+                    type: 'welcome',
+                    slot: p.slot,
+                    label: p.label,
+                    color: p.color
+                });
+                startP2POfferFor(p);
                 return;
             }
-            if (msg.type === 'rtc-answer' && pc && msg.sdp) {
-                pc.setRemoteDescription(new RTCSessionDescription(msg.sdp)).catch(() => {});
+
+            const p = window.REMOTE_PLAYERS.find(x => x.id === pid);
+            if (!p) return;
+            p.lastSeenAt = Date.now();
+
+            if (msg.type === 'rtc-answer' && p.pc && msg.sdp) {
+                p.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp)).catch(() => {});
                 return;
             }
-            if (msg.type === 'rtc-ice' && pc && msg.candidate) {
-                pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+            if (msg.type === 'rtc-ice' && p.pc && msg.candidate) {
+                p.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
                 return;
             }
             if (msg.type === 'bye') {
-                disconnectPhone('Phone disconnected. Scan QR to reconnect.', true);
+                removePlayer(pid);
                 return;
             }
             if (msg.type === 'ping') {
-                if (!phoneConnected) {
-                    setHostStatus('connected', 'Phone connected!', true);
-                    modal.classList.add('hidden');
+                publishHostTo(pid, { type: 'pong', t: msg.t });
+                if (!p.p2pOpen && typeof msg.rtt === 'number') {
+                    p.rtt = msg.rtt;
+                    renderPlayersUI();
                 }
-                publishHost({ type: 'pong', t: msg.t });
-                if (!p2pOpen && typeof msg.rtt === 'number') {
-                    pingEl.textContent = 'Relay ' + msg.rtt + ' ms';
-                    pingEl.classList.remove('hidden');
-                }
-                return;
-            }
-            if (msg.type === 'state') {
-                if (!phoneConnected) {
-                    setHostStatus('connected', 'Phone connected!', true);
-                    modal.classList.add('hidden');
-                }
-                remoteDown.left = !!msg.left;
-                remoteDown.right = !!msg.right;
-                remoteDown.jump = !!msg.jump;
                 return;
             }
             if (msg.type === 'action') {
                 if (msg.key === 'retry') {
-                    remoteDown.retry = true;
-                    setTimeout(() => { remoteDown.retry = false; }, 120);
+                    p.input.retry = true;
+                    syncGlobalRemoteDown();
+                    setTimeout(() => {
+                        p.input.retry = false;
+                        syncGlobalRemoteDown();
+                    }, 120);
                 } else if (msg.key === 'difficulty' && G) {
                     G.changeDifficulty();
                     beepSound();
                 } else if (msg.key === 'exit' && G && G.isStarted && G.timerActive) {
                     G.mainMenu();
+                    setLobbyOpen(true);
                 }
             }
         });
 
         client.on('error', () => {
             brokerIndex++;
-            setHostStatus('error', 'Relay error — retrying...', false);
+            setDotState(statusDot, 'error');
+            statusText.textContent = 'Relay error — retrying...';
         });
 
         watchdogTimer = setInterval(() => {
-            if (phoneConnected && Date.now() - lastSeenAt > 10000) {
-                disconnectPhone('Phone timed out. Scan QR to reconnect.', true);
-            }
-        }, 2000);
+            const now = Date.now();
+            window.REMOTE_PLAYERS.slice().forEach(p => {
+                if (now - p.lastSeenAt > 12000) {
+                    removePlayer(p.id);
+                }
+            });
+        }, 2500);
     }
 
     window.addEventListener('beforeunload', () => {
-        if (phoneConnected) publishHost({ type: 'bye' });
+        window.REMOTE_PLAYERS.forEach(p => publishHostTo(p.id, { type: 'bye' }));
     });
 
     fab.addEventListener('click', () => {
-        modal.classList.remove('hidden');
+        renderPlayersUI();
+        setLobbyOpen(true);
         if (!client) startRoom(true);
     });
 
     closeBtn.addEventListener('click', () => {
-        modal.classList.add('hidden');
+        setLobbyOpen(false);
     });
 
     modal.addEventListener('click', e => {
-        if (e.target === modal) modal.classList.add('hidden');
+        if (e.target === modal) setLobbyOpen(false);
     });
 
-    if (copyBtn) copyBtn.addEventListener('click', () => {
-        if (!urlInput) return;
-        const url = urlInput.value;
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(url).then(() => {
-                copyBtn.textContent = 'Copied!';
-                setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1200);
-            }).catch(() => {});
-        } else {
-            urlInput.select();
-            document.execCommand('copy');
-        }
-    });
+    if (startBtn) {
+        startBtn.addEventListener('click', () => {
+            setLobbyOpen(false);
+            if (G && !G.isStarted) {
+                G.startAnimation();
+            }
+        });
+    }
 
-    if (applyHostBtn) applyHostBtn.addEventListener('click', () => {
-        if (!hostInput) return;
-        customBaseUrl = hostInput.value.trim();
-        renderQR();
-    });
-
-    if (disconnectBtn) disconnectBtn.addEventListener('click', () => {
-        publishHost({ type: 'bye' });
-        disconnectPhone('Disconnected. Scan QR to pair again.', false);
-    });
-
-    if (regenerateBtn) regenerateBtn.addEventListener('click', () => {
-        startRoom(true);
-    });
+    if (disconnectBtn) {
+        disconnectBtn.addEventListener('click', () => {
+            disconnectAllPlayers();
+        });
+    }
 
     // Expose modal trigger so it pops up cleanly right after the intro animation finishes
     window.showPhoneConnectModal = () => {
-        if (!phoneConnected) {
-            modal.classList.remove('hidden');
+        if (window.REMOTE_PLAYERS.length === 0) {
+            setLobbyOpen(true);
         }
     };
 
-    // Start room in the background immediately; modal opens automatically after the intro animation
+    // Start lobby room immediately in the background
     startRoom(true);
 }
 
@@ -4400,6 +4727,7 @@ function initWebRTCController() {
     const modal = document.getElementById('rtc-modal');
     const ui = document.getElementById('controller-ui');
     const hostTopBar = document.getElementById('host-top-bar');
+    const playerBadge = document.getElementById('ctrl-player-badge');
     const dot = document.getElementById('ctrl-dot');
     const statusText = document.getElementById('ctrl-status-text');
     const pingEl = document.getElementById('ctrl-ping');
@@ -4422,10 +4750,10 @@ function initWebRTCController() {
     if (modal) modal.classList.add('hidden');
     if (ui) ui.classList.remove('hidden');
 
-    // Support both bare room code ("5AVT5J") and legacy "nve-5AVT5J" links
     const roomCode = (URL_PARAMS.get('peer') || '').replace(/^nve-/i, '');
-    const topicCtrl = 'nve-game/' + roomCode + '/ctrl';
-    const topicHost = 'nve-game/' + roomCode + '/host';
+    const playerId = getOrCreatePhoneId();
+    const topicCtrl = 'nve-game/' + roomCode + '/ctrl/' + playerId;
+    const topicHost = 'nve-game/' + roomCode + '/host/' + playerId;
 
     let client = null;
     let connectedToHost = false;
@@ -4446,6 +4774,16 @@ function initWebRTCController() {
         if (pc) { try { pc.close(); } catch (e) {} pc = null; }
     }
 
+    function applyPlayerIdentity(label, color) {
+        if (color && ui) {
+            ui.style.setProperty('--player-color', color);
+        }
+        if (playerBadge && label) {
+            playerBadge.textContent = label;
+            playerBadge.classList.remove('hidden');
+        }
+    }
+
     function handleP2POffer(sdp) {
         if (typeof RTCPeerConnection === 'undefined') return;
         closeP2P();
@@ -4456,13 +4794,13 @@ function initWebRTCController() {
                 dc.binaryType = 'arraybuffer';
                 dc.onopen = () => {
                     p2pOpen = true;
-                    setCtrlStatus('connected', 'Connected (P2P)', false);
+                    setCtrlStatus('connected', 'P2P', false);
                     sendState();
                 };
                 dc.onclose = () => {
                     p2pOpen = false;
                     if (connectedToHost) {
-                        setCtrlStatus('connected', 'Connected (Relay)', false);
+                        setCtrlStatus('connected', 'Relay', false);
                     }
                 };
                 dc.onmessage = msgEv => {
@@ -4470,7 +4808,7 @@ function initWebRTCController() {
                         const t = parseFloat(msgEv.data.slice(2));
                         if (!isNaN(t)) {
                             lastRtt = Math.round(performance.now() - t);
-                            pingEl.textContent = 'P2P ' + lastRtt + ' ms';
+                            pingEl.textContent = lastRtt + ' ms';
                             try { dc.send('r:' + lastRtt); } catch (e) {}
                         }
                     }
@@ -4508,14 +4846,12 @@ function initWebRTCController() {
 
     function sendState() {
         const mask = (state.left ? 1 : 0) | (state.right ? 2 : 0) | (state.jump ? 4 : 0);
-        // Send packet FIRST for minimum input latency
         if (p2pOpen && dc && dc.readyState === 'open') {
             stateBuf[0] = mask;
             try { dc.send(stateBuf); } catch (e) {}
         } else if (client && client.connected) {
             client.publish(topicCtrl, 's:' + mask, { qos: 0 });
         }
-        // Update button visuals immediately after sending
         leftBtn.classList.toggle('active', state.left);
         rightBtn.classList.toggle('active', state.right);
         jumpBtn.classList.toggle('active', state.jump);
@@ -4560,13 +4896,11 @@ function initWebRTCController() {
         }
     }
 
-    // Multi-touch bindings (slide smoothly between Left & Right)
     dpadEl.addEventListener('touchstart', updateDpadFromTouches, { passive: false });
     dpadEl.addEventListener('touchmove', updateDpadFromTouches, { passive: false });
     dpadEl.addEventListener('touchend', updateDpadFromTouches, { passive: false });
     dpadEl.addEventListener('touchcancel', updateDpadFromTouches, { passive: false });
 
-    // Pointer fallback for desktop testing
     leftBtn.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch') { state.left = true; sendState(); } });
     leftBtn.addEventListener('pointerup', e => { if (e.pointerType !== 'touch') { state.left = false; sendState(); } });
     leftBtn.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch' && state.left) { state.left = false; sendState(); } });
@@ -4606,7 +4940,7 @@ function initWebRTCController() {
         sendState();
 
         if (typeof mqtt === 'undefined') {
-            setCtrlStatus('error', 'Library error', true, 'Could not load relay library (check internet connection).');
+            setCtrlStatus('error', 'Error', true, 'Could not load relay library (check internet connection).');
             return;
         }
 
@@ -4614,7 +4948,7 @@ function initWebRTCController() {
         setCtrlStatus('waiting', 'Connecting...', false);
 
         client = mqtt.connect(brokerUrl, {
-            clientId: 'nve-phone-' + roomCode + '-' + Math.random().toString(16).slice(2, 6),
+            clientId: 'nve-phone-' + roomCode + '-' + playerId,
             clean: true,
             reconnectPeriod: 2000,
             connectTimeout: 8000
@@ -4622,7 +4956,7 @@ function initWebRTCController() {
 
         client.on('connect', () => {
             client.subscribe(topicHost, { qos: 0 }, () => {
-                setCtrlStatus('waiting', 'Pairing with game...', false);
+                setCtrlStatus('waiting', 'Joining...', false);
                 publishCtrl({ type: 'hello' });
                 helloTimer = setInterval(() => {
                     if (!connectedToHost) publishCtrl({ type: 'hello' });
@@ -4635,11 +4969,17 @@ function initWebRTCController() {
             try { msg = JSON.parse(buf.toString()); } catch (e) { return; }
             if (!msg || typeof msg !== 'object') return;
 
+            if (msg.type === 'full') {
+                stopTimers();
+                setCtrlStatus('error', 'Lobby full', true, 'All 4 player slots are currently taken.');
+                return;
+            }
             if (msg.type === 'welcome') {
+                applyPlayerIdentity(msg.label, msg.color);
                 if (!connectedToHost) {
                     connectedToHost = true;
                     if (helloTimer) { clearInterval(helloTimer); helloTimer = null; }
-                    setCtrlStatus('connected', p2pOpen ? 'Connected (P2P)' : 'Connected (Relay)', false);
+                    setCtrlStatus('connected', p2pOpen ? 'P2P' : 'Relay', false);
                     sendState();
                     pingTimer = setInterval(() => {
                         if (p2pOpen && dc && dc.readyState === 'open') {
@@ -4661,7 +5001,7 @@ function initWebRTCController() {
             if (msg.type === 'pong' && typeof msg.t === 'number') {
                 if (!p2pOpen) {
                     lastRtt = Math.round(performance.now() - msg.t);
-                    pingEl.textContent = 'Relay ' + lastRtt + ' ms';
+                    pingEl.textContent = lastRtt + ' ms';
                 }
                 return;
             }
@@ -4669,7 +5009,7 @@ function initWebRTCController() {
                 stopTimers();
                 closeP2P();
                 connectedToHost = false;
-                setCtrlStatus('error', 'Disconnected', true, 'Game closed or disconnected.');
+                setCtrlStatus('error', 'Disconnected', true, 'Disconnected from game lobby.');
             }
         });
 
