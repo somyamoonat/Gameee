@@ -4848,6 +4848,9 @@ function initWebRTCController() {
     const reconnectBtn = document.getElementById('ctrl-reconnect-btn');
 
     const dpadEl = document.getElementById('ctrl-dpad');
+    const joystickEl = document.getElementById('ctrl-joystick');
+    const joyKnob = document.getElementById('ctrl-joy-knob');
+    const layoutToggleBtn = document.getElementById('ctrl-layout-toggle');
     const leftBtn = document.getElementById('ctrl-left');
     const rightBtn = document.getElementById('ctrl-right');
     const jumpZone = document.getElementById('ctrl-jump-zone');
@@ -5026,6 +5029,143 @@ function initWebRTCController() {
     jumpZone.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch') setJump(true); });
     jumpZone.addEventListener('pointerup', e => { if (e.pointerType !== 'touch') setJump(false); });
     jumpZone.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') setJump(false); });
+
+    // Control style toggle: buttons (default) or joystick
+    let ctrlMode = 'buttons';
+    try {
+        if (localStorage.getItem('nve_ctrl_mode') === 'joystick') {
+            ctrlMode = 'joystick';
+        }
+    } catch (e) {}
+
+    function resetJoystickVisual() {
+        if (joyKnob) {
+            joyKnob.classList.remove('active');
+            joyKnob.style.transform = 'translate(0px, 0px)';
+        }
+    }
+
+    function applyCtrlMode(mode) {
+        ctrlMode = mode === 'joystick' ? 'joystick' : 'buttons';
+        const isJoy = ctrlMode === 'joystick';
+        if (dpadEl) dpadEl.classList.toggle('hidden', isJoy);
+        if (joystickEl) joystickEl.classList.toggle('hidden', !isJoy);
+        if (layoutToggleBtn) {
+            layoutToggleBtn.textContent = isJoy ? 'PAD' : 'STICK';
+        }
+        state.left = false;
+        state.right = false;
+        resetJoystickVisual();
+        sendState();
+        try { localStorage.setItem('nve_ctrl_mode', ctrlMode); } catch (e) {}
+    }
+
+    if (layoutToggleBtn) {
+        layoutToggleBtn.addEventListener('click', () => {
+            applyCtrlMode(ctrlMode === 'joystick' ? 'buttons' : 'joystick');
+        });
+    }
+
+    function updateJoystickFromPoint(clientX, clientY) {
+        if (!joystickEl || !joyKnob) return;
+        const ring = joystickEl.querySelector('.ctrl-joy-ring');
+        if (!ring) return;
+        const rect = ring.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const isRotated = window.innerHeight > window.innerWidth;
+
+        // Map screen coordinates to controller-local coordinates
+        let dx = isRotated ? (clientY - cy) : (clientX - cx);
+        let dy = isRotated ? (cx - clientX) : (clientY - cy);
+
+        const maxRadius = rect.width * 0.34;
+        const distVal = Math.hypot(dx, dy);
+        if (distVal > maxRadius && distVal > 0) {
+            const scale = maxRadius / distVal;
+            dx *= scale;
+            dy *= scale;
+        }
+
+        joyKnob.classList.add('active');
+        joyKnob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+
+        const deadZone = maxRadius * 0.24;
+        const nextLeft = dx < -deadZone;
+        const nextRight = dx > deadZone;
+        if (nextLeft !== state.left || nextRight !== state.right) {
+            const hit = (nextLeft && !state.left) || (nextRight && !state.right);
+            state.left = nextLeft;
+            state.right = nextRight;
+            sendState();
+            if (hit) vibrate(8);
+        }
+    }
+
+    function releaseJoystick() {
+        resetJoystickVisual();
+        if (state.left || state.right) {
+            state.left = false;
+            state.right = false;
+            sendState();
+        }
+    }
+
+    if (joystickEl) {
+        let joyTouchId = null;
+        joystickEl.addEventListener('touchstart', e => {
+            e.preventDefault();
+            if (e.changedTouches && e.changedTouches.length) {
+                const t = e.changedTouches[0];
+                joyTouchId = t.identifier;
+                updateJoystickFromPoint(t.clientX, t.clientY);
+            }
+        }, { passive: false });
+        joystickEl.addEventListener('touchmove', e => {
+            e.preventDefault();
+            const touches = e.touches || [];
+            for (let i = 0; i < touches.length; i++) {
+                if (touches[i].identifier === joyTouchId) {
+                    updateJoystickFromPoint(touches[i].clientX, touches[i].clientY);
+                    return;
+                }
+            }
+        }, { passive: false });
+        const endJoyTouch = e => {
+            e.preventDefault();
+            const touches = e.touches || [];
+            for (let i = 0; i < touches.length; i++) {
+                if (touches[i].identifier === joyTouchId) return;
+            }
+            joyTouchId = null;
+            releaseJoystick();
+        };
+        joystickEl.addEventListener('touchend', endJoyTouch, { passive: false });
+        joystickEl.addEventListener('touchcancel', endJoyTouch, { passive: false });
+
+        let joyPointerDown = false;
+        joystickEl.addEventListener('pointerdown', e => {
+            if (e.pointerType === 'touch') return;
+            joyPointerDown = true;
+            updateJoystickFromPoint(e.clientX, e.clientY);
+        });
+        joystickEl.addEventListener('pointermove', e => {
+            if (e.pointerType === 'touch' || !joyPointerDown) return;
+            updateJoystickFromPoint(e.clientX, e.clientY);
+        });
+        joystickEl.addEventListener('pointerup', e => {
+            if (e.pointerType === 'touch') return;
+            joyPointerDown = false;
+            releaseJoystick();
+        });
+        joystickEl.addEventListener('pointerleave', e => {
+            if (e.pointerType === 'touch' || !joyPointerDown) return;
+            joyPointerDown = false;
+            releaseJoystick();
+        });
+    }
+
+    applyCtrlMode(ctrlMode);
 
     let isReady = false;
 
