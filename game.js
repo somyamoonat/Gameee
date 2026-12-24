@@ -1273,6 +1273,9 @@ class Player {
                 this.lastWallStick = {'x': 0, 'y': 0, 'direction': 0};
                 this.bandanaTrail = [];
                 this.spawn();
+                if (this.meta && window.sendPlayerHaptic) {
+                    window.sendPlayerHaptic(this.meta, 'respawn');
+                }
             }
             return;
         }
@@ -1674,6 +1677,9 @@ class PowerUp {
                     p.speedTimer = 6;
                 } else {
                     p.ghostTimer = 5;
+                }
+                if (p.meta && window.sendPlayerHaptic) {
+                    window.sendPlayerHaptic(p.meta, 'powerup');
                 }
                 beepSound();
                 const col = this.type === 'speed' ? '#facc15' : '#c084fc';
@@ -2100,6 +2106,9 @@ class Level {
             if (isMulti && winner && winner.meta) {
                 winner.meta.score = (winner.meta.score || 0) + 1;
             }
+            if (winner && winner.meta && window.sendPlayerHaptic) {
+                window.sendPlayerHaptic(winner.meta, 'win');
+            }
 
             let titleText = pick([
                 'CHECKING THE DESK FOR KITKAT...',
@@ -2159,6 +2168,9 @@ class Level {
         p.respawnTimer = 1.5;
         if (p.meta) {
             p.meta.deaths = (p.meta.deaths || 0) + 1;
+            if (window.sendPlayerHaptic) {
+                window.sendPlayerHaptic(p.meta, 'die');
+            }
         }
         failSound();
 
@@ -4712,6 +4724,11 @@ function initWebRTCHost() {
         }
     }
 
+    window.sendPlayerHaptic = (meta, eventName) => {
+        if (!meta || !meta.id || meta.id === 'solo') return;
+        publishHostTo(meta.id, { type: 'haptic', event: eventName });
+    };
+
     function closePlayerP2P(p) {
         p.p2pOpen = false;
         if (p.dc) { try { p.dc.close(); } catch (e) {} p.dc = null; }
@@ -5183,6 +5200,7 @@ function initWebRTCController() {
     const joystickEl = document.getElementById('ctrl-joystick');
     const joyKnob = document.getElementById('ctrl-joy-knob');
     const layoutToggleBtn = document.getElementById('ctrl-layout-toggle');
+    const fullscreenBtn = document.getElementById('ctrl-fullscreen');
     const hudBtn = document.getElementById('ctrl-hud-btn');
     const hudBar = document.getElementById('ctrl-hud-bar');
     const hudTargetLabel = document.getElementById('ctrl-hud-target');
@@ -5510,41 +5528,100 @@ function initWebRTCController() {
 
     applyCtrlMode(ctrlMode);
 
-    // --- Custom HUD Editor (drag position, resize, opacity, saved per device) ---
-    const HUD_STORAGE_KEY = 'nve_hud_layout_v1';
+    // One-tap fullscreen toggle on phone
+    if (fullscreenBtn) {
+        const fsSupported = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+        if (!fsSupported) {
+            fullscreenBtn.classList.add('hidden');
+        } else {
+            const updateFsBtn = () => {
+                const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+                fullscreenBtn.textContent = isFs ? 'EXIT' : 'FULL';
+            };
+            fullscreenBtn.addEventListener('click', () => {
+                const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+                if (isFs) {
+                    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+                    if (exit) exit.call(document).catch(() => {});
+                } else {
+                    const el = document.documentElement;
+                    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+                    if (req) req.call(el).catch(() => {});
+                }
+            });
+            document.addEventListener('fullscreenchange', updateFsBtn);
+            document.addEventListener('webkitfullscreenchange', updateFsBtn);
+        }
+    }
+
+    function triggerHapticEvent(eventName) {
+        if (eventName === 'die') {
+            vibrate([80, 40, 120]);
+        } else if (eventName === 'respawn') {
+            vibrate(25);
+        } else if (eventName === 'win') {
+            vibrate([40, 30, 40, 30, 90]);
+        } else if (eventName === 'powerup') {
+            vibrate([25, 25, 45]);
+        }
+        if (ui && (eventName === 'die' || eventName === 'win' || eventName === 'powerup')) {
+            const cls = 'flash-' + eventName;
+            ui.classList.remove('flash-die', 'flash-win', 'flash-powerup');
+            void ui.offsetWidth;
+            ui.classList.add(cls);
+        }
+    }
+
+    // --- Custom HUD Editor (drag LEFT, RIGHT, STICK, and JUMP independently) ---
+    const HUD_STORAGE_KEY = 'nve_hud_layout_v2';
     const DEFAULT_HUD = {
-        move: { x: 0, y: 0, scale: 1, opacity: 1 },
+        left: { x: 0, y: 0, scale: 1, opacity: 1 },
+        right: { x: 0, y: 0, scale: 1, opacity: 1 },
+        stick: { x: 0, y: 0, scale: 1, opacity: 1 },
         jump: { x: 0, y: 0, scale: 1, opacity: 1 }
     };
-    let hudLayout = {
-        move: Object.assign({}, DEFAULT_HUD.move),
+    const hudLayout = {
+        left: Object.assign({}, DEFAULT_HUD.left),
+        right: Object.assign({}, DEFAULT_HUD.right),
+        stick: Object.assign({}, DEFAULT_HUD.stick),
         jump: Object.assign({}, DEFAULT_HUD.jump)
     };
     try {
         const saved = JSON.parse(localStorage.getItem(HUD_STORAGE_KEY) || 'null');
-        if (saved && saved.move && saved.jump) {
-            ['move', 'jump'].forEach(k => {
-                hudLayout[k] = {
-                    x: Number(saved[k].x) || 0,
-                    y: Number(saved[k].y) || 0,
-                    scale: limit(0.6, Number(saved[k].scale) || 1, 1.5),
-                    opacity: limit(0.35, Number(saved[k].opacity) || 1, 1)
-                };
+        if (saved && typeof saved === 'object') {
+            ['left', 'right', 'stick', 'jump'].forEach(k => {
+                if (saved[k]) {
+                    hudLayout[k] = {
+                        x: Number(saved[k].x) || 0,
+                        y: Number(saved[k].y) || 0,
+                        scale: limit(0.6, Number(saved[k].scale) || 1, 1.5),
+                        opacity: limit(0.35, Number(saved[k].opacity) || 1, 1)
+                    };
+                }
             });
         }
     } catch (e) {}
 
-    const hudDecks = { move: deckLeft, jump: deckRight };
+    const hudItems = {
+        left: leftBtn,
+        right: rightBtn,
+        stick: joystickEl,
+        jump: deckRight
+    };
+    Object.values(hudItems).forEach(el => {
+        if (el) el.classList.add('ctrl-hud-item');
+    });
+
     let hudEditing = false;
-    let selectedHudKey = 'move';
+    let selectedHudKey = 'left';
 
     function saveHudLayout() {
         try { localStorage.setItem(HUD_STORAGE_KEY, JSON.stringify(hudLayout)); } catch (e) {}
     }
 
     function applyHudLayout() {
-        ['move', 'jump'].forEach(k => {
-            const el = hudDecks[k];
+        ['left', 'right', 'stick', 'jump'].forEach(k => {
+            const el = hudItems[k];
             if (!el) return;
             const cfg = hudLayout[k];
             el.style.transform = `translate(${cfg.x.toFixed(1)}px, ${cfg.y.toFixed(1)}px) scale(${cfg.scale.toFixed(2)})`;
@@ -5566,6 +5643,7 @@ function initWebRTCController() {
             hudBtn.textContent = hudEditing ? 'EDITING' : 'HUD';
         }
         if (hudEditing) {
+            selectedHudKey = ctrlMode === 'joystick' ? 'stick' : 'left';
             state.left = state.right = state.jump = false;
             resetJoystickVisual();
             sendState();
@@ -5583,8 +5661,9 @@ function initWebRTCController() {
     }
     if (hudResetBtn) {
         hudResetBtn.addEventListener('click', () => {
-            hudLayout.move = Object.assign({}, DEFAULT_HUD.move);
-            hudLayout.jump = Object.assign({}, DEFAULT_HUD.jump);
+            ['left', 'right', 'stick', 'jump'].forEach(k => {
+                hudLayout[k] = Object.assign({}, DEFAULT_HUD[k]);
+            });
             saveHudLayout();
             applyHudLayout();
         });
@@ -5618,9 +5697,9 @@ function initWebRTCController() {
         });
     }
 
-    // Intercept drags on control decks when HUD edit mode is active
-    ['move', 'jump'].forEach(key => {
-        const el = hudDecks[key];
+    // Intercept drags independently for LEFT, RIGHT, STICK, and JUMP in edit mode
+    ['left', 'right', 'stick', 'jump'].forEach(key => {
+        const el = hudItems[key];
         if (!el) return;
         let dragStart = null;
 
@@ -5801,6 +5880,10 @@ function initWebRTCController() {
             }
             if (msg.type === 'in-lobby') {
                 updateStartBtn(true, false);
+                return;
+            }
+            if (msg.type === 'haptic') {
+                triggerHapticEvent(msg.event);
                 return;
             }
             if (msg.type === 'rtc-offer' && msg.sdp) {
