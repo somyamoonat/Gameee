@@ -142,7 +142,7 @@ let R, // canvas context
     G, // Game instance
     w = window,
     CANVAS = g,
-    DIFFICULTY_INSTRUCTION = 'Press [K] to change difficulty at any time';
+    DIFFICULTY_INSTRUCTION = 'Tap [DIFF] on phone to change difficulty';
 
 
 // --- src/js/math.js ---
@@ -1870,7 +1870,7 @@ class Level {
 
             G.menu = new Menu(
                 'YOU WERE FOUND!',
-                'PRESS [R] TO TRY AGAIN',
+                'TAP [RETRY] ON PHONE TO TRY AGAIN',
                 DIFFICULTY_INSTRUCTION.toUpperCase()
             );
             G.menu.animateIn();
@@ -1947,7 +1947,7 @@ class Level {
             this.cyclables.forEach(x => x.cycle(e));
         }
 
-        if (INPUT.jump() && this.waitingForRetry || (down[KEYBOARD_R] || remoteDown.retry) && this.started) {
+        if (INPUT.jump() && this.waitingForRetry || remoteDown.retry && this.started) {
             remoteDown.retry = false;
             this.waitingForRetry = false;
             if (G.menu) {
@@ -2061,7 +2061,7 @@ LEVELS = [
         ],
         'spawn': [16, 2],
         'exit': [5, 17],
-        'message': [3, 'PRESS [SPACE] TO JUMP, HOLD TO JUMP HIGHER'],
+        'message': [3, 'TAP [JUMP] ON PHONE, HOLD TO JUMP HIGHER'],
         'cameras': [],
         'guards': []
     },
@@ -3179,31 +3179,11 @@ nextLevelSound = sound([3,0.42,0.01,,0.48,0.99,,-0.04,-0.04,,,-0.04,,,,0.6839,,,
 notFoundSound = sound([0,,0.0759,0.22,0.36,0.13,,,,0.03,0.23,-0.06,,,,,,,1,,,,,0.53]);
 
 
-// --- src/js/keyboard.js ---
+// --- src/js/keyboard.js (disabled: phone-only WebRTC controls) ---
 down = {};
-onkeydown = e => {
-    if (IS_CONTROLLER_MODE || (e.target && e.target.tagName === 'INPUT')) {
-        return;
-    }
-    down[e.keyCode] = true;
-
-    if (e.keyCode == KEYBOARD_K) {
-        G.changeDifficulty();
-        beepSound();
-    }
-
-    if (e.keyCode == KEYBOARD_T && G.queuedTweet) {
-        tweet(G.queuedTweet);
-    }
-
-    if (e.keyCode == 27 && G.isStarted && G.timerActive && confirm('Exit?')) {
-        G.mainMenu();
-    }
-};
-onkeyup = e => {
-    down[e.keyCode] = false;
-};
-onblur = oncontextmenu = () => down = {};
+onkeydown = () => {};
+onkeyup = () => {};
+onblur = oncontextmenu = () => {};
 
 if (DEBUG) {
     mousePosition = {'x': 0, 'y': 0};
@@ -3219,29 +3199,8 @@ if (DEBUG) {
 }
 
 
-// --- src/js/touch.js ---
-ontouchstart = ontouchmove = ontouchend = ontouchcancel = e => {
-    if (IS_CONTROLLER_MODE) {
-        return;
-    }
-    // Ignore touches on the QR modal or floating phone button
-    if (e.target && e.target.closest && e.target.closest('#rtc-modal, #rtc-fab')) {
-        return;
-    }
-
-    down = {};
-
-    e.preventDefault();
-
-    const canvasCoords = CANVAS.getBoundingClientRect();
-    for (let i = 0 ; i < e.touches.length ; i++) {
-        const x = CANVAS_WIDTH * (e.touches[i].pageX - canvasCoords.left) / canvasCoords.width;
-        const buttonIndex = ~~(x / (CANVAS_WIDTH / 4));
-        down[KEYBOARD_LEFT] = down[KEYBOARD_LEFT] || buttonIndex == 0;
-        down[KEYBOARD_RIGHT] = down[KEYBOARD_RIGHT] || buttonIndex == 1;
-        down[KEYBOARD_SPACE] = down[KEYBOARD_SPACE] || between(2, buttonIndex, 3);
-    }
-};
+// --- src/js/touch.js (disabled on host: phone-only WebRTC controls) ---
+ontouchstart = ontouchmove = ontouchend = ontouchcancel = () => {};
 
 
 // --- src/js/gamepad.js ---
@@ -3270,7 +3229,7 @@ isGamepadAxisNearValue = (axisIndex, targetValue) => {
 };
 
 
-// --- src/js/input.js ---
+// --- src/js/input.js (phone-only WebRTC controller input) ---
 remoteDown = {
     'left': false,
     'right': false,
@@ -3279,9 +3238,9 @@ remoteDown = {
 };
 
 INPUT = {
-    'jump': () => remoteDown.jump || down[KEYBOARD_SPACE] || down[KEYBOARD_UP] || down[KEYBOARD_W] || down[KEYBOARD_Z] || isGamepadButtonPressed(0) || isGamepadButtonPressed(1),
-    'left': () => remoteDown.left || down[KEYBOARD_LEFT] || down[KEYBOARD_A] || down[KEYBOARD_Q] || isGamepadButtonPressed(14) || isGamepadAxisNearValue(0, -1),
-    'right': () => remoteDown.right || down[KEYBOARD_RIGHT] || down[KEYBOARD_D] || isGamepadButtonPressed(15) || isGamepadAxisNearValue(0, 1),
+    'jump': () => remoteDown.jump,
+    'left': () => remoteDown.left,
+    'right': () => remoteDown.right,
 };
 
 
@@ -3784,7 +3743,7 @@ class Game {
             // Instructions
             if (G.clock % 2 < 1.5 && G.mainTitleAlpha == 1) {
                 const instructions = [
-                    'PRESS [SPACE] TO START',
+                    'TAP [JUMP] ON PHONE TO START',
                     DIFFICULTY_INSTRUCTION.toUpperCase(),
                 ]
                 if (G.queuedTweet) {
@@ -3884,13 +3843,13 @@ class Game {
             shadowedText(value, 20, 30 + 40 + i * 90);
         }));
 
-        // Gamepad info
+        // Phone controller status
         R.textAlign = 'right';
         R.textBaseline = 'alphabetic';
         R.font = '18pt Courier';
-        fs('#888');
+        fs(window.IS_PHONE_CONNECTED ? '#4ade80' : '#f59e0b');
         fillText(
-            'Gamepad: ' + (gamepads().length ? 'yes' : 'no'),
+            'Phone: ' + (window.IS_PHONE_CONNECTED ? 'connected' : 'scan QR'),
             CANVAS_WIDTH - 20,
             CANVAS_HEIGHT - 20
         );
@@ -4045,10 +4004,11 @@ function initWebRTCHost() {
     }
 
     function setHostStatus(state, text, connected) {
+        window.IS_PHONE_CONNECTED = !!connected;
         setDotState(fabDot, state);
         setDotState(statusDot, state);
         statusText.textContent = text;
-        fabLabel.textContent = connected ? 'Phone Connected' : 'Phone Controller';
+        fabLabel.textContent = connected ? 'Phone Connected' : 'Scan QR to Play';
         disconnectBtn.classList.toggle('hidden', !connected);
         if (!connected) {
             pingEl.classList.add('hidden');
@@ -4138,6 +4098,7 @@ function initWebRTCHost() {
                     activeConn = null;
                     clearRemoteInputs();
                     setHostStatus('waiting', 'Phone disconnected. Scan QR to reconnect.', false);
+                    modal.classList.remove('hidden');
                 }
             });
 
@@ -4201,6 +4162,10 @@ function initWebRTCHost() {
     regenerateBtn.addEventListener('click', () => {
         startPeer();
     });
+
+    // Auto-open QR modal immediately on host load so players scan right away
+    modal.classList.remove('hidden');
+    startPeer();
 }
 
 function initWebRTCController() {
