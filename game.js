@@ -3414,7 +3414,15 @@ class Game {
         G.mainTitle = 'NINJA';
         G.interTitle = 'VS';
 
-        interp(G, 'introAlpha', 1, 0, 1, 2);
+        interp(G, 'introAlpha', 1, 0, 1, 2, null, () => {
+            if (!G.isStarted && !window.IS_PHONE_CONNECTED && window.showPhoneConnectModal) {
+                setTimeout(() => {
+                    if (!G.isStarted && !window.IS_PHONE_CONNECTED) {
+                        window.showPhoneConnectModal();
+                    }
+                }, 400);
+            }
+        });
         interp(G, 'mainTitleYOffset', -CANVAS_HEIGHT , 0, 0.3, 0.5, null, () => {
             G.shakeTitleTime = 0.1;
 
@@ -4271,8 +4279,14 @@ function initWebRTCHost() {
         startRoom(true);
     });
 
-    // Auto-open QR modal immediately on host load so players scan right away
-    modal.classList.remove('hidden');
+    // Expose modal trigger so it pops up cleanly right after the intro animation finishes
+    window.showPhoneConnectModal = () => {
+        if (!phoneConnected) {
+            modal.classList.remove('hidden');
+        }
+    };
+
+    // Start room in the background immediately; modal opens automatically after the intro animation
     startRoom(true);
 }
 
