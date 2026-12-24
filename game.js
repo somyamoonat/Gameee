@@ -987,8 +987,8 @@ const visualRadius = PLAYER_RADIUS + 2;
 const bodyWidth = visualRadius * 2 - 8;
 const bodyHeight = visualRadius * 2 - 4;
 
-createCharacterBody = instructions => createCanvas(bodyWidth, bodyHeight + legLength, (c, can) => {
-    c.fs('#000');
+createCharacterBody = (instructions, baseColor) => createCanvas(bodyWidth, bodyHeight + legLength, (c, can) => {
+    c.fs(baseColor || '#000');
 
     c.beginPath();
     c.roundedRectangle(
@@ -1015,6 +1015,34 @@ PLAYER_BODY = createCharacterBody((c, can) => {
     c.fr(0, bodyHeight - 10, 99, 4);
 });
 
+const COLORED_PLAYER_BODIES = {};
+function getColoredPlayerBody(color) {
+    if (!color || color === '#000') return PLAYER_BODY;
+    if (!COLORED_PLAYER_BODIES[color]) {
+        COLORED_PLAYER_BODIES[color] = createCharacterBody((c, can) => {
+            // Suit tint
+            c.fs(color);
+            c.fr(0, 0, 99, 99);
+
+            // Skin
+            c.fs('#daab79');
+            c.fr(can.width, 6, -bodyWidth / 2 - 4, 6);
+
+            // Dark belt
+            c.fs('rgba(0,0,0,0.45)');
+            c.fr(0, bodyHeight - 10, 99, 4);
+
+            // Subtle dark outline so bright suits pop on any floor
+            c.strokeStyle = 'rgba(0,0,0,0.45)';
+            c.lineWidth = 2;
+            c.beginPath();
+            c.roundedRectangle(1, 1, can.width - 2, bodyHeight - 2, 5);
+            c.stroke();
+        }, color);
+    }
+    return COLORED_PLAYER_BODIES[color];
+}
+
 GUARD_BODY = createCharacterBody((c, can) => {
     // Shirt
     c.fs('#a3b5ce');
@@ -1040,7 +1068,8 @@ renderCharacter = (
     legs,
     facing,
     walking,
-    jumpRatio
+    jumpRatio,
+    legColor
 ) => {
     context.scale(facing, 1);
 
@@ -1063,7 +1092,7 @@ renderCharacter = (
 
     // Legs
     if (legs) {
-        renderLegs(context, clock, walking);
+        renderLegs(context, clock, walking, legColor);
     }
 };
 
@@ -1078,8 +1107,8 @@ renderEyes = (context, clock) => {
     context.fr(bodyWidth - 8, 7, -4, 4 * eyeScale);
 };
 
-renderLegs = (context, clock, walking) => {
-    context.fs('#000');
+renderLegs = (context, clock, walking, color) => {
+    context.fs(color || '#000');
 
     const legLengthRatio = sin(clock * PI * 2 / 0.25) * 0.5 + 0.5;
     const leftRatio = walking ? legLengthRatio : 1
@@ -1485,14 +1514,17 @@ class Player {
     }
 
     get renderCharacterParams() {
+        const isMulti = this.level.players && this.level.players.length > 1;
+        const suitColor = (isMulti && this.meta) ? this.meta.color : '#000';
         return [
             R,
             this.level.clock,
-            PLAYER_BODY,
+            getColoredPlayerBody(suitColor),
             this.landed,
             this.facing * this.facingScale,
             this.walking,
-            limit(0, (this.clock - this.jumpStartTime) / this.jumpPeakTime, 1)
+            limit(0, (this.clock - this.jumpStartTime) / this.jumpPeakTime, 1),
+            suitColor
         ];
     }
 
