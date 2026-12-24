@@ -4042,7 +4042,27 @@ function initWebRTCHost() {
             config: {
                 iceServers: [
                     { urls: 'stun:stun.l.google.com:19302' },
-                    { urls: 'stun:stun1.l.google.com:19302' }
+                    { urls: 'stun:stun1.l.google.com:19302' },
+                    {
+                        urls: 'turn:openrelay.metered.ca:80',
+                        username: 'openrelayproject',
+                        credential: 'openrelayproject'
+                    },
+                    {
+                        urls: 'turn:openrelay.metered.ca:443',
+                        username: 'openrelayproject',
+                        credential: 'openrelayproject'
+                    },
+                    {
+                        urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+                        username: 'openrelayproject',
+                        credential: 'openrelayproject'
+                    },
+                    {
+                        urls: 'turns:openrelay.metered.ca:443?transport=tcp',
+                        username: 'openrelayproject',
+                        credential: 'openrelayproject'
+                    }
                 ]
             }
         });
@@ -4058,6 +4078,13 @@ function initWebRTCHost() {
             }
             activeConn = conn;
             clearRemoteInputs();
+            setHostStatus('waiting', 'Phone found — linking WebRTC...', false);
+
+            conn.on('iceStateChanged', iceState => {
+                if (activeConn === conn && !conn.open) {
+                    setHostStatus('waiting', 'Linking WebRTC (ICE: ' + iceState + ')...', false);
+                }
+            });
 
             conn.on('open', () => {
                 setHostStatus('connected', 'Phone connected via WebRTC!', true);
@@ -4323,22 +4350,64 @@ function initWebRTCController() {
             return;
         }
 
-        setCtrlStatus('waiting', 'Connecting...', false);
+        setCtrlStatus('waiting', 'Joining signaling...', false);
+
+        let connectTimeout = null;
+        const clearConnectTimeout = () => {
+            if (connectTimeout) {
+                clearTimeout(connectTimeout);
+                connectTimeout = null;
+            }
+        };
 
         peer = new Peer({
             debug: 0,
             config: {
                 iceServers: [
                     { urls: 'stun:stun.l.google.com:19302' },
-                    { urls: 'stun:stun1.l.google.com:19302' }
+                    { urls: 'stun:stun1.l.google.com:19302' },
+                    {
+                        urls: 'turn:openrelay.metered.ca:80',
+                        username: 'openrelayproject',
+                        credential: 'openrelayproject'
+                    },
+                    {
+                        urls: 'turn:openrelay.metered.ca:443',
+                        username: 'openrelayproject',
+                        credential: 'openrelayproject'
+                    },
+                    {
+                        urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+                        username: 'openrelayproject',
+                        credential: 'openrelayproject'
+                    },
+                    {
+                        urls: 'turns:openrelay.metered.ca:443?transport=tcp',
+                        username: 'openrelayproject',
+                        credential: 'openrelayproject'
+                    }
                 ]
             }
         });
 
         peer.on('open', () => {
+            setCtrlStatus('waiting', 'Linking to game...', false);
             conn = peer.connect(targetPeerId, { reliable: true });
 
+            connectTimeout = setTimeout(() => {
+                if (!conn || !conn.open) {
+                    setCtrlStatus('error', 'Timed out', true, 'WebRTC handshake timed out. Check Wi-Fi/firewall or tap Reconnect.');
+                }
+            }, 12000);
+
+            conn.on('iceStateChanged', iceState => {
+                if (!conn.open) {
+                    setCtrlStatus('waiting', 'ICE: ' + iceState + '...', false);
+                }
+            });
+
             conn.on('open', () => {
+                clearConnectTimeout();
                 setCtrlStatus('connected', 'Connected', false);
                 sendState();
                 pingTimer = setInterval(() => {
@@ -4356,17 +4425,20 @@ function initWebRTCController() {
             });
 
             conn.on('close', () => {
+                clearConnectTimeout();
                 if (pingTimer) clearInterval(pingTimer);
                 setCtrlStatus('error', 'Disconnected', true, 'Connection to game closed.');
             });
 
-            conn.on('error', () => {
+            conn.on('error', err => {
+                clearConnectTimeout();
                 if (pingTimer) clearInterval(pingTimer);
-                setCtrlStatus('error', 'Error', true, 'WebRTC connection failed.');
+                setCtrlStatus('error', 'Error', true, 'WebRTC error: ' + (err && err.type ? err.type : 'failed'));
             });
         });
 
         peer.on('error', err => {
+            clearConnectTimeout();
             setCtrlStatus('error', 'Error', true, 'Could not reach room (' + (err && err.type ? err.type : 'unknown') + ').');
         });
     }
